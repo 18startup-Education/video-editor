@@ -1,0 +1,39 @@
+# 18startup illustration library
+
+Style bible: `assets/brand/motion graphics initial 20.png`. Brand colours only (`C` in Illustrations.tsx).
+Every asset is a React SVG component in `Illustrations.tsx`, made of separate parts that draw on (outline) then fill.
+Use from `edit.json` -> `whiteboards[].art` with `{kind, x, y, s, at, ...}`.
+
+| kind | Component | Parts | Options | Used in |
+|---|---|---|---|---|
+| person | Person | body/shirt, collar, head, ears, hair, eyes (blink), brows, nose, mouth (talks), arm + hand | shirt orange / yellow / blazer; hair curly / long / white; glasses; pose talk / confused / idle; flip | Startup Manual: founder (talk, confused), investor, customer |
+| laptop | Laptop | screen, base, AI sparkle, text lines | screen ai / lines | Startup Manual scene 1 |
+| phone | Phone | body, speaker, check badge, tick, lines | blank (no check badge) | Startup Manual scene 1 |
+| heart | HeartBubble | bubble, heart | - | Startup Manual scene 1 |
+| speech | SpeechDots | bubble, 3 dots (middle orange) | pops in | Startup Manual scene 2 |
+| thought | ThoughtScribble | cloud, scribble, 2 trailing dots | - | Startup Manual scene 2 |
+| q | QMark | handwritten orange "?" | rot | Startup Manual scene 2 |
+| road | Road | black edge, yellow surface, grey centre dashes | d (path), dur | Startup Manual scene 3 |
+| flag | Flag | pole, orange pennant, ground tick | - | Startup Manual scene 3 |
+| rocket | Rocket | body, orange nose, window, fins, yellow flame (hovers) | - | Startup Manual scene 3 |
+| alarm | AlarmClock | body, 2 orange bells, hands, ticks, legs (rings briefly) | - | How to build a startup: day timeline, cab panel |
+| cab | Cab | yellow body, orange roof sign, windows, wheels | - | day timeline, everyday problems |
+| office | Office | tower, yellow window grid, orange door, ground | - | day timeline |
+| meeting | Meeting | 3 heads + shirts, orange table, legs | - | day timeline |
+| house | House | orange roof, walls, yellow door, window | - | day timeline |
+| shoe | Shoe | white upper, orange stripe, black sole, laces, pain marks | pain (time the marks appear) | jogging example |
+| shop | Shop | striped awning, wall, counter, stacked yellow boxes | - | everyday problems, shop owners |
+| notebook | Notebook | page, spiral rings, grey ruled lines, orange margin, pencil | pencil | 24-hour exercise, your task |
+| tick | Tick | one orange check stroke | - | ask yourself, 10 problems |
+| cross | Cross | two orange strokes | - | no reply, searching for ideas |
+| bulb | Bulb | yellow glass, filament, base, glow ticks | - | split-screen opener |
+| tv | TV | antenna, set, yellow screen with tiny pitch scene, knobs, stand | - | inspiration everywhere |
+| podium | Podium | orange front, top board, mic on stem (put a Person behind) | - | founders' speeches |
+| newspaper | Newspaper | page, headline, yellow photo with rising arrow, text lines | - | business stories |
+
+Diagram pieces (Whiteboard.tsx): nodes (boxes white / yellow / orange), arrows (ink / accent), texts (write-on, `swash` highlighter, underline), accents (3-tick bursts).
+
+Text labels: `swash: true` + `swashColor: 'yellow' | 'orange'` (alternate for lists). Scenes: `fadeIn` / `fadeOut` in frames (0 = none). Split-screen opener: `splitIntro` in edit.json (`SplitTitle` in Whiteboard.tsx).
+
+- **deck** (TestimonialArt.tsx, Ads / Pitch Building 3, Dec 2026): pitch deck - two slides stacked behind a front slide with a yellow title bar, orange bar chart, rising orange arrow and a small stand (local ~320 x 240).
+- **videocall** (TestimonialArt.tsx, Ads / Pitch Building 3, Dec 2026): online group session - monitor with a video call: big yellow mentor tile (glasses, orange blazer, talking, pointing at a pitch slide), 2x3 participant grid popping in, LIVE tag, call controls, raised hand (local ~820 x 510).

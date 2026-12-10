@@ -1,0 +1,47 @@
+# Video Editor on the GPU server. Run from /srv/video-editor:  docker compose up -d --build
+#
+# editor : the bridge (Claude Code, ffmpeg, Remotion, whisper on the GPU). Not published to the
+#          internet; only Caddy reaches it.
+# caddy  : HTTPS for editor.18startup.com (free certificate, renews itself).
+
+services:
+  editor:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      EDITOR_MODE: cloud
+      EDITOR_ROOT: /editing
+    volumes:
+      - /srv/editing:/editing              # tools, skills, remotion, projects, models (server disk)
+      - /srv/editor-home/claude:/root/.claude   # Claude Code sign-in + skills
+      - /srv/editor-home/config:/root/.config   # other app settings
+    # Remotion's headless Chrome needs a bigger shared-memory area, or renders crash.
+    shm_size: 2gb
+    # The RTX 4090.
+    gpus: all
+    # Leave room for the server itself. Adjust to the plan you buy.
+    deploy:
+      resources:
+        limits:
+          cpus: "14"
+          memory: 28g
+    expose:
+      - "4317"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/editor-home/caddy-data:/data
+      - /srv/editor-home/caddy-config:/config
+    depends_on:
+      - editor

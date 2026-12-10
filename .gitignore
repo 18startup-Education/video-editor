@@ -1,0 +1,46 @@
+# ---- Secrets: never commit ----
+.env
+.env.*
+!.env.example
+!cloud/.env.example
+editor-bridge/token.txt
+*.pem
+*.key
+
+# ---- Footage, renders, temp ----
+projects/
+_render_tmp/
+.tmp_consumer/
+.cache/
+.claude/
+inbox/
+
+# ---- Big media: kept on Google Drive, not in git ----
+models/
+assets/
+public/
+# Style references: keep the notes, not the frames and videos
+styles/**
+!styles/*/
+!styles/*/STYLE.md
+!styles/*/metrics.json
+
+# ---- Builds and installed packages ----
+node_modules/
+tools/whisper-cuda/
+tools/whisper.cpp/
+__pycache__/
+*.pyc
+
+# ---- Backups made while editing ----
+*.bak*
+*.before-*
+
+# ---- Office / OS clutter ----
+~$*
+Thumbs.db
+desktop.ini
+
+# Built-in skills synced by Claude (not ours)
+skills/synced/
+skills/.trash/
