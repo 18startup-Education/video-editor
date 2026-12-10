@@ -57,19 +57,24 @@ if ! command -v rclone >/dev/null 2>&1; then
 fi
 
 say "7/7 Folders"
-mkdir -p /srv/editing/{projects,inbox,assets,models,tools,remotion,editor-bridge} \
+# /srv/video-editor  = git checkout of the repo (compose files, sync scripts)
+# /srv/editor-data   = the container's /data: projects, public, assets, models, inbox (one disk: hard links)
+# /srv/editor-home   = Claude Code sign-in, app settings, Caddy certificates
+mkdir -p /srv/editor-data/{projects,public,assets,models,inbox} \
          /srv/editor-home/{claude,config,caddy-data,caddy-config} \
-         /srv/video-editor /var/log/video-editor
+         /var/log/video-editor
 dpkg-reconfigure -f noninteractive unattended-upgrades || true
 
 cat <<'EOF'
 
-Done. Next (see README.md):
-  1. Copy the editing folder up from your PC   (upload-editing.ps1 on the PC)
-  2. Connect Google Drive                        (rclone config -> name it "gdrive")
-  3. Put the cloud/ files in /srv/video-editor, create .env, then:
-       cd /srv/video-editor && docker compose up -d --build
-  4. Install the Drive sync timers               (bash /srv/video-editor/install-sync.sh)
+Done. Next (see cloud/README.md):
+  1. Get the code:       git clone https://github.com/18startup-Education/video-editor.git /srv/video-editor
+  2. Connect Drive:      rclone config   (name the remote "gdrive")
+                         bash /srv/video-editor/cloud/install-sync.sh
+                         bash /srv/video-editor/cloud/sync/assets-pull.sh
+  3. Settings:           cd /srv/video-editor/cloud && cp .env.example .env && nano .env
+  4. Start:              docker login ghcr.io   (GitHub user + a token with read:packages)
+                         docker compose pull && docker compose up -d
 
 Security tip: log in with an SSH key, then turn off password logins
 (PasswordAuthentication no in /etc/ssh/sshd_config). Do it only after the key works.

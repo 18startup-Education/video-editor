@@ -1,12 +1,16 @@
 # Video Editor - cloud image for a GPU server (NVIDIA RTX 4090, also RTX 30xx).
 #
-# Holds the programs only: Node, ffmpeg (with NVIDIA encoding), Python and its
-# packages, whisper.cpp built for the graphics card, Chrome's libraries for
-# Remotion, fonts, and Claude Code. The editing folder itself (tools, skills,
-# remotion, projects, models) lives on the server disk and is mounted at
-# /editing, so a rebuild never touches your work.
+# Built from the repo root (GitHub Actions, or on the server):
+#   docker build -f cloud/Dockerfile -t video-editor .
+#
+# The image holds the programs AND the code (tools, editor-bridge, remotion, skills, styles).
+# Everything that changes while editing lives on one volume mounted at /data:
+#   /data/projects  footage, edit files, renders     /data/assets  brand, music, sfx, fonts
+#   /data/public    Remotion's staging folder        /data/models  whisper model
+#   /data/inbox
+# /editing/<those names> are symlinks into /data. One volume, so render.py's hard links work.
 
-# ---------- 1. build whisper.cpp with CUDA ----------
+# ---------- 1. whisper.cpp built for the graphics card ----------
 FROM nvidia/cuda:12.4.1-devel-ubuntu22.04 AS whisper
 ARG WHISPER_VERSION=v1.7.4
 # RTX 4090 = Ada (compute 8.9); 8.6 too, so an RTX 30xx server also works.
@@ -18,8 +22,8 @@ RUN git clone --depth 1 --branch ${WHISPER_VERSION} https://github.com/ggml-org/
  && cmake --build /src/build -j"$(nproc)" --target whisper-cli \
  && cp /src/build/bin/whisper-cli /usr/local/bin/whisper-cli
 
-# ---------- 2. the editor ----------
-FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+# ---------- 2. programs (changes rarely, so these layers stay cached) ----------
+FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04 AS base
 ENV DEBIAN_FRONTEND=noninteractive \
     NVIDIA_VISIBLE_DEVICES=all \
     # compute = whisper, video = NVENC encoding in ffmpeg, utility = nvidia-smi
@@ -31,7 +35,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     LANG=C.UTF-8
 
-# System packages: ffmpeg, Python, Chrome's libraries (Remotion renders in headless Chrome),
+# ffmpeg, Python, Chrome's libraries (Remotion renders in headless Chrome),
 # fonts incl. Indian scripts (Telugu, Hindi, Tamil...) and emoji.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git tini \
@@ -49,16 +53,44 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && rm -rf /var/lib/apt/lists/*
 
 # Python packages the tools import (tools/*.py).
-COPY requirements.txt /tmp/requirements.txt
+COPY cloud/requirements.txt /tmp/requirements.txt
 RUN pip3 install --no-cache-dir -r /tmp/requirements.txt
 
 # Claude Code: the AI editor the bridge runs. Sign in once from the Video Editor page.
 RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 
 COPY --from=whisper /usr/local/bin/whisper-cli /usr/local/bin/whisper-cli
-COPY entrypoint.sh /usr/local/bin/editor-entrypoint
-RUN chmod +x /usr/local/bin/editor-entrypoint
 
+# Remotion's packages for Linux and its headless Chrome. Only the package files are copied first,
+# so this slow step reruns only when the Remotion versions change, not on every code push.
+WORKDIR /editing/remotion
+COPY remotion/package.json remotion/package-lock.json ./
+RUN npm ci --no-audit --no-fund && npx remotion browser ensure && npm cache clean --force
+
+# The Skills.docx builder (CLAUDE.md asks for it after a skill changes).
+WORKDIR /editing/tools/skills_doc
+COPY tools/skills_doc/package.json tools/skills_doc/package-lock.json ./
+RUN npm ci --no-audit --no-fund && npm cache clean --force
+
+# ---------- 3. the code (rebuilt on every push: seconds) ----------
+FROM base AS app
 WORKDIR /editing
+COPY CLAUDE.md ./
+COPY editor-bridge ./editor-bridge
+COPY tools ./tools
+COPY remotion ./remotion
+COPY skills ./skills
+COPY styles ./styles
+COPY cloud/entrypoint.sh /usr/local/bin/editor-entrypoint
+
+# The changing folders live on the /data volume; the code sees them at their usual places.
+RUN chmod +x /usr/local/bin/editor-entrypoint \
+ && sed -i 's/\r$//' /usr/local/bin/editor-entrypoint \
+ && for d in projects public assets models inbox; do rm -rf "/editing/$d" && ln -s "/data/$d" "/editing/$d"; done
+
+# Which commit this image was built from (shown in the log at start).
+ARG GIT_SHA=dev
+ENV EDITOR_VERSION=${GIT_SHA}
+
 EXPOSE 4317
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/editor-entrypoint"]

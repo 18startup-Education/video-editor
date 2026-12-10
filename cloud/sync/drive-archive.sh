@@ -5,7 +5,7 @@
 # Runs nightly (cron). Set ARCHIVE_DAYS=0 to switch archiving off.
 set -euo pipefail
 REMOTE="${REMOTE:-gdrive}"
-PROJECTS=/srv/editing/projects
+PROJECTS=/srv/editor-data/projects
 DAYS="${ARCHIVE_DAYS:-14}"
 [ "$DAYS" -gt 0 ] || exit 0
 

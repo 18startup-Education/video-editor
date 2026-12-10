@@ -1,0 +1,60 @@
+# Builds the Video Editor image on every push to main and pushes it to GitHub's registry:
+#   ghcr.io/18startup-education/video-editor:latest   (and :<commit sha>)
+# The server then updates with:  docker compose pull && docker compose up -d
+#
+# The slow layers (CUDA, whisper.cpp, Remotion + Chrome, Python packages) are cached in the
+# registry (:buildcache), so a normal code push rebuilds only the last few layers.
+name: editor-image
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'Skills.docx'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: editor-image
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/18startup-education/video-editor
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The CUDA images are large; the runner's preinstalled SDKs are removed to make room.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: cloud/Dockerfile
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max

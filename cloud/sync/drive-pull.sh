@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Google Drive -> server: new footage.
 #   Drive:  Editing/raw/<video name>/<files>
-#   Server: /srv/editing/projects/<video name>/raw/<files>   (shows in the Video Editor as a project)
+#   Server: /srv/editor-data/projects/<video name>/raw/<files>   (shows in the Video Editor as a project)
 # Copy only: never deletes anything, on Drive or on the server. Runs every 10 minutes (cron).
 set -euo pipefail
 REMOTE="${REMOTE:-gdrive}"
-PROJECTS=/srv/editing/projects
+PROJECTS=/srv/editor-data/projects
 
 exec 9>/tmp/drive-pull.lock
 flock -n 9 || exit 0   # the previous run is still copying

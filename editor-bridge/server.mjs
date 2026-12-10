@@ -32,6 +32,9 @@ const PORT = Number(process.env.EDITOR_PORT || 4317);
 const ORIGINS = new Set([
   'http://localhost:3002',
   'http://127.0.0.1:3002',
+  // The Work app (mono/apps/work) in local dev: next dev -p 3004.
+  'http://localhost:3004',
+  'http://127.0.0.1:3004',
   'https://tools.craftedbyteja.com',
   ...(process.env.EDITOR_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
 ]);
@@ -103,9 +106,16 @@ function cleanEnv() {
 const ALLOWED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'NotebookEdit', 'Task', 'WebSearch', 'WebFetch', 'TodoWrite'];
 
 // On the cloud server the editing folder and the skills folder are Linux paths, not D:\ / C:\.
+// CLAUDE.md and the skills are shared with the PC and keep their Windows paths, so the note says how to read them.
+const CLOUD_PATHS = () => `
+- This is the Linux cloud server, not the Windows PC. Where CLAUDE.md or a skill names a Windows path, read D:\\Editing as ${ROOT}, C:\\Users\\vinay\\.claude as ${path.join(os.homedir(), '.claude')}, and the Python312\\python.exe path as plain \`python\`. Use Bash (not PowerShell) and forward slashes.`;
 const notePaths = (note) => (CLOUD
-  ? note.split('D:\\Editing').join(ROOT).split('C:\\Users\\vinay\\.claude').join(path.join(os.homedir(), '.claude')).replace(/\\/g, '/')
+  ? (note.split('D:\\Editing').join(ROOT).split('C:\\Users\\vinay\\.claude').join(path.join(os.homedir(), '.claude')).replace(/\\/g, '/') + CLOUD_PATHS())
   : note);
+
+// Linux: start each job in its own process group, so Stop can end the whole tree
+// (Claude -> python -> ffmpeg / Remotion), as taskkill /T does on Windows.
+const OWN_GROUP = process.platform !== 'win32';
 const systemNote = (id) => `You are running behind the Video Editor page in Content Studio, the user's web front end for D:\\Editing. The current project is projects/${id}.
 - Follow D:\\Editing\\CLAUDE.md and the long-form-whiteboard-animation skill exactly: same intake, pipeline, rules and approval gates (plan, style frames, storyboard, preview, final). Load other skills (telugu-captions, resolve-handoff, remotion-*) when that skill says so. EXCEPTION: when the user asks for an animated story, lyric or story video in the illustrated style, or the project has work/story/, follow the story-animation skill instead (its own intake, story bible, character sheets, shots, approvals).
 - The user cannot see tool dialogs and cannot answer AskUserQuestion. Ask questions as a short numbered list in your reply, give your default for each, and end your turn to wait.
@@ -476,7 +486,7 @@ function runTurn(id, text) {
 
   emit(id, dir, { kind: 'user', text });
   if (guard) emit(id, dir, { kind: 'note', text: `Editing the timeline "${guard.name}" only; the other timelines are left as they are.` });
-  const child = spawn(findClaude(), args, { cwd: ROOT, env: cleanEnv(), windowsHide: true });
+  const child = spawn(findClaude(), args, { cwd: ROOT, env: cleanEnv(), windowsHide: true, detached: OWN_GROUP });
   const me = { id, child, stopped: false };
   jobs.set(id, me);
   emit(id, dir, { kind: 'state', running: true }, false);
@@ -716,7 +726,7 @@ function startExport(id, mode, opts = {}) {
 
   const step = (cmd, args, opts, onLine) => new Promise((ok, bad) => {
     if (me.stopped) return bad(new Error('cancelled'));
-    const child = spawn(cmd, args, { windowsHide: true, ...opts });
+    const child = spawn(cmd, args, { windowsHide: true, detached: OWN_GROUP, ...opts });
     me.child = child;
     let tail = '', buf = '';
     const take = (d) => {
@@ -2497,7 +2507,11 @@ function stopJob(id) {
   if (!job.child) return true;
   // Kill the whole tree: Claude starts python, ffmpeg and node renders under it.
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(job.child.pid), '/T', '/F'], { windowsHide: true });
-  else job.child.kill('SIGTERM');
+  else {
+    // The job leads its own process group (OWN_GROUP): signal the group so its python, ffmpeg
+    // and Remotion children stop too. Fall back to the process alone if the group is gone.
+    try { process.kill(-job.child.pid, 'SIGTERM'); } catch { try { job.child.kill('SIGTERM'); } catch {} }
+  }
   return true;
 }
 
