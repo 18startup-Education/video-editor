@@ -8,17 +8,17 @@ editor-bridge/token.txt
 *.key
 
 # ---- Footage, renders, temp ----
-projects/
-_render_tmp/
-.tmp_consumer/
-.cache/
-.claude/
-inbox/
+/projects/
+/_render_tmp/
+/.tmp_consumer/
+/.cache/
+/.claude/
+/inbox/
 
 # ---- Big media: kept on Google Drive, not in git ----
-models/
-assets/
-public/
+/models/
+/assets/
+/public/
 # Style references: keep the notes, not the frames and videos
 styles/**
 !styles/*/
