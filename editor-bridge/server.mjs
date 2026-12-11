@@ -787,7 +787,7 @@ function startExport(id, mode, opts = {}) {
         st.where = 'cloud';
         return;
       } catch (e) {
-        if (me.stopped) throw e;
+        if (me.stopped || e.noFallback) throw e;
         console.error('Cloud render failed, rendering on this PC:', e);
         st.note = `The cloud render failed (${String(e.message || e).slice(0, 200)}), so it was rendered on this PC.`;
         st.pct = from;

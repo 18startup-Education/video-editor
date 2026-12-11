@@ -2,7 +2,7 @@
 //
 // Turned on by these settings in the editing folder's .env (see .env.example):
 //   REMOTION_AWS_ACCESS_KEY_ID / REMOTION_AWS_SECRET_ACCESS_KEY  this person's IAM user key
-//   REMOTION_AWS_REGION        e.g. ap-south-1 (the region the function and bucket are in)
+//   REMOTION_AWS_REGION        e.g. ap-southeast-2 (the region the function and bucket are in)
 //   REMOTION_LAMBDA_FUNCTION   from `npx remotion lambda functions deploy`
 //   REMOTION_SERVE_URL         from `npx remotion lambda sites create`
 //   REMOTION_BUCKET            optional: the remotionlambda-... bucket (found by itself when left out)
@@ -24,6 +24,9 @@ import { pipeline } from 'node:stream/promises';
 
 const SIGNED_FOR = 6 * 60 * 60; // seconds the footage links stay valid (longer than any render)
 const MEDIA_PREFIX = 'editor-media/';
+// "AWS Concurrency limit reached (Original Error: Rate Exceeded.)" and the like: the account is out of Lambdas.
+const BUSY = /concurrency limit|rate exceeded|TooManyRequests|Too Many Requests/i;
+const BUSY_WAITS = [15, 30, 45, 60, 60, 60]; // seconds between tries: about 4.5 minutes in all
 
 // Only the REMOTION_* lines of .env / .env.local are read, and only when not already set,
 // so the other keys in those files (stock footage, voices) stay where the tools read them.
@@ -131,12 +134,21 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
   }
 
   // 1. Upload what the bucket does not have yet (0-30% of the bar, by bytes).
-  const files = mediaPaths(props).map((rel) => {
+  const named = mediaPaths(props).map((rel) => {
     const full = path.join(root, ...rel.replace(/\\/g, '/').split('/'));
     let st = null;
     try { st = fs.statSync(full); } catch {}
     return { rel, full, st };
-  }).filter((f) => f.st?.isFile());
+  });
+  // A file the edit names but this PC does not have (still being made, renamed, deleted) would
+  // fail mid-render on Lambda with a 403, and the same way on this PC: stop now and say which.
+  const absent = named.filter((f) => !f.st).map((f) => f.rel);
+  if (absent.length) {
+    const e = new Error(`The edit uses ${absent.length === 1 ? 'a file that is' : `${absent.length} files that are`} not on this PC yet: ${absent.slice(0, 5).join(', ')}${absent.length > 5 ? ', …' : ''}. Wait until ${absent.length === 1 ? 'it is' : 'they are'} made (or fix the edit), then export again.`);
+    e.noFallback = true;
+    throw e;
+  }
+  const files = named.filter((f) => f.st.isFile());
   for (const f of files) {
     const id = crypto.createHash('sha1').update(`${f.rel.replace(/\\/g, '/')}|${f.st.size}|${Math.round(f.st.mtimeMs)}`).digest('hex').slice(0, 20);
     f.key = `${MEDIA_PREFIX}${id}/${path.basename(f.full)}`;
@@ -175,36 +187,59 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
   for (const f of files) {
     __mediaUrls[f.rel] = await lambda.presignUrl({ region: cfg.region, bucketName: bucket, objectKey: f.key, expiresInSeconds: SIGNED_FOR });
   }
-  onProgress('Starting the cloud render', 0.3);
-  const { renderId, bucketName } = await lambda.renderMediaOnLambda({
-    region: cfg.region,
-    functionName: cfg.functionName,
-    serveUrl: cfg.serveUrl,
-    composition: comp,
-    inputProps: { ...props, __mediaUrls },
-    privacy: 'private',
-    downloadBehavior: null,
-    forceBucketName: bucket,
-    maxRetries: 2,
-    enableCancellation: true,
-    ...(process.env.REMOTION_LICENSE_KEY ? { licenseKey: process.env.REMOTION_LICENSE_KEY } : {}),
-    ...optionsFromArgs(extra),
-  });
+  const attempt = async () => {
+    onProgress('Starting the cloud render', 0.3);
+    const { renderId, bucketName } = await lambda.renderMediaOnLambda({
+      region: cfg.region,
+      functionName: cfg.functionName,
+      serveUrl: cfg.serveUrl,
+      composition: comp,
+      inputProps: { ...props, __mediaUrls },
+      privacy: 'private',
+      downloadBehavior: null,
+      forceBucketName: bucket,
+      maxRetries: 2,
+      enableCancellation: true,
+      ...(process.env.REMOTION_LICENSE_KEY ? { licenseKey: process.env.REMOTION_LICENSE_KEY } : {}),
+      ...optionsFromArgs(extra),
+    });
+    for (;;) {
+      if (stopped()) {
+        await lambda.cancelRenderOnLambda({ region: cfg.region, bucketName, renderId }).catch(() => {});
+        throw new Error('cancelled');
+      }
+      const prog = await lambda.getRenderProgress({ region: cfg.region, functionName: cfg.functionName, bucketName, renderId });
+      if (prog.fatalErrorEncountered) {
+        const err = prog.errors?.find((x) => x.isFatal) || prog.errors?.[0];
+        const e = new Error(`Cloud render failed: ${err?.message || 'unknown error'}`);
+        e.busy = BUSY.test(err?.message || '');
+        // Stop what is still running of it, so it frees its Lambdas for the next try.
+        if (e.busy) await lambda.cancelRenderOnLambda({ region: cfg.region, bucketName, renderId }).catch(() => {});
+        throw e;
+      }
+      if (prog.done) return { prog, renderId, bucketName };
+      onProgress('Rendering in the cloud', 0.3 + 0.6 * (prog.overallProgress || 0));
+      await pause(2000);
+    }
+  };
 
-  let prog;
-  for (;;) {
-    if (stopped()) {
-      await lambda.cancelRenderOnLambda({ region: cfg.region, bucketName, renderId }).catch(() => {});
-      throw new Error('cancelled');
+  // The AWS account runs only so many Lambdas at once (10 on a new account). When another export,
+  // or a stopped one still winding down, holds them, wait and try again instead of failing.
+  let prog, renderId, bucketName;
+  for (let i = 0; ; i++) {
+    try { ({ prog, renderId, bucketName } = await attempt()); break; }
+    catch (e) {
+      const busy = e.busy || BUSY.test(`${e?.name} ${e?.message}`);
+      if (!busy || stopped() || i >= BUSY_WAITS.length) {
+        if (busy) e.message = `The cloud is busy: the AWS account's limit on Lambdas running at once was still reached after ${BUSY_WAITS.length} tries. ${e.message}`;
+        throw e;
+      }
+      for (let s = BUSY_WAITS[i]; s > 0; s--) {
+        if (stopped()) throw new Error('cancelled');
+        onProgress(`Cloud busy (another render is using it), trying again in ${s}s`, 0.3);
+        await pause(1000);
+      }
     }
-    prog = await lambda.getRenderProgress({ region: cfg.region, functionName: cfg.functionName, bucketName, renderId });
-    if (prog.fatalErrorEncountered) {
-      const err = prog.errors?.find((x) => x.isFatal) || prog.errors?.[0];
-      throw new Error(`Cloud render failed: ${err?.message || 'unknown error'}`);
-    }
-    if (prog.done) break;
-    onProgress('Rendering in the cloud', 0.3 + 0.6 * (prog.overallProgress || 0));
-    await pause(2000);
   }
 
   // 3. Download, then drop the render from S3 (the footage stays for the next export).
