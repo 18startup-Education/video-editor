@@ -1,11 +1,11 @@
 ---
 name: long-form-whiteboard-animation
-description: "Long form whiteboard animation - the one skill for every video edit in D:\Editing (talking-head, promo, long-form 16:9 or 9:16 Shorts) with Remotion, FFmpeg and the Video-Studio tools: intake, raw cut, plan, storyboard first, preview, final; 18startup brand, white elements, colour grade, Lato font, B-roll tiles, transitions and SFX whitelists, hand-drawn whiteboard motion graphics, testimonial cards, countdown version. Use for ANY edit in D:\Editing, and when the user says: edit with my-style, use the 18startup brand, white elements / white style, use the 18s canvas color grade, raw cut, storyboard, B-roll, whiteboard scenes or motion graphics."
+description: "Long form whiteboard animation - the one skill for every video edit in the editing folder (talking-head, promo, long-form 16:9 or 9:16 Shorts) with Remotion, FFmpeg and the Video-Studio tools: intake, raw cut, plan, storyboard first, preview, final; 18startup brand, white elements, colour grade, Lato font, B-roll tiles, transitions and SFX whitelists, hand-drawn whiteboard motion graphics, testimonial cards, countdown version. Use for ANY edit in the editing folder, and when the user says: edit with my-style, use the 18startup brand, white elements / white style, use the 18s canvas color grade, raw cut, storyboard, B-roll, whiteboard scenes or motion graphics."
 ---
 
 # Long form whiteboard animation
 
-One merged skill (2026-11-20) built from the skills used across every edit so far: talking-head-editor, raw-cut, storyboard, 18startup-brand, white-elements, 18s-canvas-color-grade, broll-transitions-sfx, 18startup-motion-graphics and my-style. Originals are backed up in `C:\Users\vinay\.claude\skills-backup-2026-11-20\`. Unused skills stay separate: `telugu-captions` (Telugu videos), `resolve-handoff` (DaVinci Resolve export) and the official `remotion-*` skills.
+One merged skill (2026-11-20) built from the skills used across every edit so far: talking-head-editor, raw-cut, storyboard, 18startup-brand, white-elements, 18s-canvas-color-grade, broll-transitions-sfx, 18startup-motion-graphics and my-style. Unused skills stay separate: `telugu-captions` (Telugu videos), `resolve-handoff` (DaVinci Resolve export) and the official `remotion-*` skills.
 
 ## How to use this file
 - Start every edit at Part 1 (intake, then the pipeline). Load the other parts when the step needs them: B-roll, transitions and SFX in Part 7; whiteboard scenes in Part 8; brand and colours in Parts 4-6.
@@ -32,7 +32,7 @@ One merged skill (2026-11-20) built from the skills used across every edit so fa
 
 ### talking-head-editor
 
-Workspace: `D:\Editing` (tools/, remotion/, styles/, assets/, projects/<name>/raw|work|out). Python: `C:\Users\vinay\AppData\Local\Programs\Python\Python312\python.exe`.
+Workspace: the editing folder, the root of the video-editor repo (tools/, remotion/, styles/, assets/, projects/<name>/raw|work|out). Python: plain `python` on PATH.
 
 #### Step 0 - Intake (ask BEFORE touching any footage)
 Ask in one round (AskUserQuestion, max 4 questions per call). Skip anything the user already answered or memory already settles; for the rest, state your default and proceed if unanswered.
@@ -60,7 +60,7 @@ Save the answers to `projects/<name>/work/brief.md` and reuse them on re-edits.
 7. **Final** - export (1080p mp4 unless told otherwise) only after the preview is approved.
 
 #### Rules
-- **Skills document**: `D:\Editing\Skills.docx` (2-column table, Skill | Description) must stay current. Whenever this or any other skill changes (new learnings, new part, new or removed skill), run `node tools\skills_doc\build_skills_doc.js` in the same turn and tell the user. Add a plain-language line to `FRIENDLY` / `PART_SUMMARY` in that script for anything new.
+- **Skills document**: `Skills.docx` in the editing folder (2-column table, Skill | Description) must stay current. Whenever this or any other skill changes (new learnings, new part, new or removed skill), run `node tools\skills_doc\build_skills_doc.js` in the same turn and tell the user. Add a plain-language line to `FRIENDLY` / `PART_SUMMARY` in that script for anything new.
 - Text never on the face (use `tools/face_track.py`; captions sit in the lower safe area).
 - Platform safe zones for 9:16: top 15% and bottom 20% clear.
 - One music track under the voice (~-20 dB, ducked while speaking), from `assets/music`.
@@ -69,7 +69,7 @@ Save the answers to `projects/<name>/work/brief.md` and reuse them on re-edits.
 - Transitions: only fade to black, fade to white, dissolve, film glare. No colourful transitions.
 - Convert HDR to SDR first.
 - Frame-accurate source before any render: re-encode the source to `work/source_<fps>cfr.mp4` (`-c:v libx264 -crf 12 -g 12 -bf 0 -fps_mode cfr`, audio copied) and point `edit.json` at it. Remotion's OffthreadVideo repeated ~40% of frames from a Filmora h264 export (visible lag). After every render, compare unique frames on a speaker-only stretch: `mpdecimate` count of the render must match the source.
-- Do not run `tools/storyboard.py` and `tools/render.py` at the same time (both rebuild `D:\Editing\public`).
+- Do not run `tools/storyboard.py` and `tools/render.py` at the same time (both rebuild `public/`).
 - A re-edit of one section still delivers the FULL video.
 - Never invent logos or numbers; use files from `assets/`.
 - `projects/<name>/work/edit.json` drives the Remotion composition "Edit" (see `remotion/src/Edit.tsx` for the schema).
@@ -148,7 +148,7 @@ Promo of VO + BGM over black with testimonial clips; the whole video was built a
 - **Never split a name or multi-word term across caption cues** ("Andy" / "Bechtolsheim" was flagged). Move the whole name into one cue, splitting at the word's CTC start time.
 - **Captions may drop small fillers** that make a line awkward (the user removed "but" from "I couldn't write it, but other people could").
 - **Speaker circle framing = not face-only**: the user wanted the speaker slightly high in the circle (small headroom) AND zoomed out to show shoulders and some room. Approved: `pipScale 0.42, pipCx 960, pipCy 545` on a 1080p webcam source (0.5 was too tight).
-- **Burned-in name bar blocks a wider circle**: when the bar falls inside the circle only over a plain area (shirt), patch it on a copy of the source with ffmpeg `delogo` (`delogo=x=560:y=972:w=440:h=66`, same CFR encode settings) and point `SRC` at that copy. Check frames from several points in the video for any remaining bar or black edge. New files must be hard-linked into `D:\Editing\public\projects\...` (render.py's `stage_public` does it) before `storyboard.js` can render them.
+- **Burned-in name bar blocks a wider circle**: when the bar falls inside the circle only over a plain area (shirt), patch it on a copy of the source with ffmpeg `delogo` (`delogo=x=560:y=972:w=440:h=66`, same CFR encode settings) and point `SRC` at that copy. Check frames from several points in the video for any remaining bar or black edge. New files must be hard-linked into `public/projects/...` (render.py's `stage_public` does it) before `storyboard.js` can render them.
 - **Check drawn characters close up while they talk**: the white-haired investor's white beard (`hair: 'white'` in `wb/Illustrations.tsx`) read as a second mouth above the animated one; it was removed. Zoom in on every character's face mid-speech before the preview.
 - **Small fixes after storyboard approval = render the preview directly**, no new storyboard (user: "no need of storyboard because everything else looks good"). Send one check frame for framing changes and wait for approval.
 - **External clip the speaker plays (e.g. a Jensen Huang interview)**: sync it to the main audio, mute it, split it across the speaker's own cuts so it stays in sync (within ~7 ms), crop to its card and pre-scale to the display size; show it in a large whiteboard frame with labels written on at the right on the words.
@@ -202,7 +202,7 @@ Never run the final export until the user has seen and approved the storyboard o
 
 #### Colours
 - Background: `#FFFFFF`
-- Optional background asset: `D:\Editing\assets\brand\background.png` (soft pastel gradient: mint top-left, cream centre, peach top-right, white fade at the bottom). Use wherever relevant, e.g. full-screen explainer slides, title cards, end screens.
+- Optional background asset: `assets/brand/background.png` (soft pastel gradient: mint top-left, cream centre, peach top-right, white fade at the bottom). Use wherever relevant, e.g. full-screen explainer slides, title cards, end screens.
 - Primary highlight: `#F37335` (orange)
 - Boxes, cards and UI elements: `#FFF392` (soft yellow)
 - Text: `#000000` or `#494949`
@@ -213,13 +213,13 @@ Never run the final export until the user has seen and approved the storyboard o
 - Clean, minimal, uncluttered layouts; balanced spacing and alignment.
 - Highlights used elegantly, never overwhelming.
 - Professional startup aesthetic matching the 18startup identity.
-- Use the 18startup logos wherever relevant (put files in `D:\Editing\assets\brand\`).
+- Use the 18startup logos wherever relevant (put files in `assets/brand/`).
 - Follow the 18startup website screenshot for colour use, layers, fonts, spacing, sizing and element style (put it in `assets\brand\` too).
 
 #### Combining with my-style
 my-style defines layout and pacing (cards, PiP speaker, captions); this skill overrides its colours: cards `#FFF392`, highlight `#F37335`, text black/grey, slide background white or the brand background image.
 
-#### Brand files (D:\Editing\assets\brand\)
+#### Brand files (assets/brand/)
 - `18startup logo.png` - full wordmark on white ("18" orange #F37335, "startup" near-black, orange double chevron).
 - `18startup no BG.png` - full wordmark, transparent (use over any slide/background).
 - `18 no BG.png` - "18" + chevrons icon only, transparent (corner bug / watermark / end card).
@@ -283,8 +283,8 @@ Applied in the Remotion "Edit" composition via `grade` in `projects/<name>/work/
 - Check a still for any glyph that fell back to another font before approving a preview.
 
 ### B-roll (photos and videos via API)
-Keys live in `D:\Editing\.env.local` (or `.env`; read both) (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, optional `UNSPLASH_ACCESS_KEY`). Never print, log or paste a key. Use Python stdlib `urllib` (the `requests` package is not installed). Tool: `python tools\broll.py search "<query>" --project "<name>" --kind video|photo --orientation landscape|portrait|any --n 8 --download 3 --slot s04 [--source pexels|pixabay|both] [--min-res 1080] [--min-duration 3]`. It lists results (source, id, size, length, author, page URL), downloads the top K plus a `_thumb.jpg` into `projects/<name>/work/broll/`, and appends to `manifest.json` (source, id, page URL, author, credit text, query, slot, file). Run once per slot from the plan; view the thumbnails with Read.
-API facts (Pexels and Pixabay both tested live): Pexels sends the key in an `Authorization` header; Pixabay takes `key=` in the query. Pixabay allows 100 requests per 60 s, requires responses cached for 24 h (the tool caches in `D:\Editing\.cache\broll`), forbids permanent hotlinking (always download), and asks that the source is shown wherever results are listed (the listing does). Pixabay videos come as large (4K, may be empty), medium (1080p), small, tiny and have no orientation filter, so the tool filters by size; Pixabay photos are capped at 1280 px unless the account has full API access (`fullHDURL`), so prefer Pexels for photos. Pixabay's API covers images and videos only, no audio.
+Keys live in `.env.local` in the editing folder (or `.env`; read both) (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, optional `UNSPLASH_ACCESS_KEY`). Never print, log or paste a key. Use Python stdlib `urllib` (the `requests` package is not installed). Tool: `python tools\broll.py search "<query>" --project "<name>" --kind video|photo --orientation landscape|portrait|any --n 8 --download 3 --slot s04 [--source pexels|pixabay|both] [--min-res 1080] [--min-duration 3]`. It lists results (source, id, size, length, author, page URL), downloads the top K plus a `_thumb.jpg` into `projects/<name>/work/broll/`, and appends to `manifest.json` (source, id, page URL, author, credit text, query, slot, file). Run once per slot from the plan; view the thumbnails with Read.
+API facts (Pexels and Pixabay both tested live): Pexels sends the key in an `Authorization` header; Pixabay takes `key=` in the query. Pixabay allows 100 requests per 60 s, requires responses cached for 24 h (the tool caches in `.cache/broll`), forbids permanent hotlinking (always download), and asks that the source is shown wherever results are listed (the listing does). Pixabay videos come as large (4K, may be empty), medium (1080p), small, tiny and have no orientation filter, so the tool filters by size; Pixabay photos are capped at 1280 px unless the account has full API access (`fullHDURL`), so prefer Pexels for photos. Pixabay's API covers images and videos only, no audio.
 
 1. **Find the lines**: from the cut transcript, mark lines that gain from a visual (abstract ideas, examples, things the user has no asset for). Skip lines where a real asset exists (product, screenshot, canvas): real assets always win.
 2. **Plan**: a table of timestamp, spoken line, search query, photo or video, length. Show it with the rest of the plan and wait for approval.
@@ -327,7 +327,7 @@ On The Startup Manual the user removed all B-roll and all SFX in the end. Propos
 Be the dedicated motion graphics designer and illustrator for 18startup. Create **original, hand-drawn motion graphics** from the concepts in each transcript. Think like a professional illustrator: understand abstract ideas, invent visual metaphors, design characters, objects and environments, and build reusable, independently animatable vector assets. Do not limit yourself to a fixed set of illustrations; the visual vocabulary grows with every transcript.
 
 #### 2. Visual style (strict)
-Permanent reference: `D:\Editing\assets\brand\motion graphics initial 20.png` (Read it before designing). It is the "Custom Motion Graphics Elements" sheet: 1 Founder (talking), 2 Team discussion, 3 Customer (user), 4 Investor, 5 Co-founder, 6 City / location (Hyderabad, Charminar), 7 Workspace / office, 8 Startup journey roadmap (Idea > MVP > Customers > Scale flags on a winding road), 9 Growth chart, 10 Funding / raise (rupee money bag + coins), 11 Problem (head-scratch + scribble thought cloud), 12 Solution (pointing up + light bulb), 13 Target audience / ICP (crosshair on one person in a crowd), 14 Market opportunity (TAM/SAM/SOM nested arcs), 15 Competition (podium 2-1-3 + trophy), 16 Product / app (laptop + phone with check), 17 Growth / traction (rocket in clouds), 18 Revenue (coin stacks + rupee coin + rising arrow), 19 Idea to scale (bulb > gear > rocket tiles), 20 Global expansion (globe with pins).
+Permanent reference: `assets/brand/motion graphics initial 20.png` (Read it before designing). It is the "Custom Motion Graphics Elements" sheet: 1 Founder (talking), 2 Team discussion, 3 Customer (user), 4 Investor, 5 Co-founder, 6 City / location (Hyderabad, Charminar), 7 Workspace / office, 8 Startup journey roadmap (Idea > MVP > Customers > Scale flags on a winding road), 9 Growth chart, 10 Funding / raise (rupee money bag + coins), 11 Problem (head-scratch + scribble thought cloud), 12 Solution (pointing up + light bulb), 13 Target audience / ICP (crosshair on one person in a crowd), 14 Market opportunity (TAM/SAM/SOM nested arcs), 15 Competition (podium 2-1-3 + trophy), 16 Product / app (laptop + phone with check), 17 Growth / traction (rocket in clouds), 18 Revenue (coin stacks + rupee coin + rising arrow), 19 Idea to scale (bulb > gear > rocket tiles), 20 Global expansion (globe with pins).
 These 20 are 18startup's own starting library: rebuild them as SVG components in that exact style and reuse them, but keep inventing new ones (section 8).
 
 What the sheet's style looks like, to match exactly:

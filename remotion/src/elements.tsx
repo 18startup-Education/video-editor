@@ -4,7 +4,8 @@
 // editor and text animations, shape tools, SVG import with tinting, stickers / emoji, background
 // generator and keyframe animation with easing curves. Rebuilt here for Remotion.
 import React from 'react';
-import {AbsoluteFill, Img, OffthreadVideo, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
+import {staticFile} from './media';
 
 export type Key = {t: number; x?: number; y?: number; scale?: number; rotation?: number; opacity?: number; ease?: string}; // t: seconds from the element's start
 export type El = {

@@ -6,7 +6,7 @@
 # backups, so Drive must hold everything that matters.
 set -euo pipefail
 REMOTE="${REMOTE:-gdrive}"
-PROJECTS=/srv/editing/projects
+PROJECTS=/srv/editor-data/projects
 
 # Wait for a scheduled copy that is already running, then copy everything.
 exec 9>/tmp/drive-push.lock

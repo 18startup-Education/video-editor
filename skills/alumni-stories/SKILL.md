@@ -77,4 +77,4 @@ Reference image: `projects/Alumni Stories/Vishnu/work/attachments/Black Board An
 ## 9. Building blocks
 - `AlumniStory` props: `src`, `srcW/srcH`, `framings` {w, c: {full, split}}, `shots` (from `cut.json` joins), `boards` [{start, end, scene: {els}}], `boardFraming`, `brolls` [{start, end, src, kind: video|photo, boxH, boxTop?, zoom, fadeIn, label?: {at, lines: [{text, size, color, weight}]}}], `captions`, `capBottom 490`, `capBottomBoard 920`, `logo`, `music`, `seam 960`, `boardScale 0.75`, `boardTop 225`, `margin 32`, `radius 28`.
 - Blackboard elements: `text`, `person` (pose, from, poseAt, flip, walkTo/walkDur), `pedestal` (glowAt, tapAt), `clock` (spin), `arrow` (from, to, bend, color), `cross`, `xgrid`, `path` (dash, width), `coin`, `image` (e.g. white company logo).
-- Writing to `C:\Users\vinay\.claude\skills` is blocked from Content Studio: keep the draft in the project and give the user the copy steps; rebuild `Skills.docx` once installed.
+- Skills live in `skills/` in the editing folder. After changing one, rebuild `Skills.docx` and tell the user to commit the change to git, so the other editors get it.

@@ -1,5 +1,6 @@
 import React from 'react';
-import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, useCurrentFrame, useVideoConfig, Easing, interpolate, spring} from 'remotion';
+import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig, Easing, interpolate, spring} from 'remotion';
+import {staticFile} from './media';
 import {loadFont as loadPoppins} from '@remotion/google-fonts/Poppins';
 import {Look} from './story/Puppet';
 import {PuppetScene, PuppetSceneView} from './story/Scenes';

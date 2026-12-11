@@ -1,4 +1,4 @@
-# Python packages used by D:\Editing\tools\*.py
+# Python packages used by tools/*.py (the cloud image and setup.ps1 install these)
 numpy
 requests
 pillow

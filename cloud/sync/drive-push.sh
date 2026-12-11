@@ -5,7 +5,7 @@
 # Copy only: never deletes on Drive. Runs every 15 minutes (cron).
 set -euo pipefail
 REMOTE="${REMOTE:-gdrive}"
-PROJECTS=/srv/editing/projects
+PROJECTS=/srv/editor-data/projects
 
 exec 9>/tmp/drive-push.lock
 flock -n 9 || exit 0

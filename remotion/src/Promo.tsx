@@ -1,5 +1,6 @@
 import React from 'react';
-import {AbsoluteFill, Audio, Sequence, OffthreadVideo, Img, Freeze, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, Audio, Sequence, OffthreadVideo, Img, Freeze, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {staticFile} from './media';
 import {loadFont as loadLato} from '@remotion/google-fonts/Lato';
 import {Rocket, Bulb, Person, HeartBubble, Flag} from './wb/Illustrations';
 

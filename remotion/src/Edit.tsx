@@ -1,5 +1,6 @@
 import React from 'react';
-import {AbsoluteFill, Audio, Sequence, OffthreadVideo, Img, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, Audio, Sequence, OffthreadVideo, Img, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {staticFile} from './media';
 import {loadFont as loadLato} from '@remotion/google-fonts/Lato';
 import {fadeGain} from './fade';
 import {Grade, gradeTables} from './grade';

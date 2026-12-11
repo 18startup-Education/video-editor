@@ -1,24 +1,32 @@
-# Video Editor on the GPU server. Run from /srv/video-editor:  docker compose up -d --build
+# Video Editor on the GPU server. The server keeps a git checkout of this repo at /srv/video-editor;
+# run these from /srv/video-editor/cloud (where .env is):
+#
+#   Update to the latest push:   git -C .. pull && docker compose pull && docker compose up -d
+#   Or build on the server:      docker compose up -d --build
 #
 # editor : the bridge (Claude Code, ffmpeg, Remotion, whisper on the GPU). Not published to the
 #          internet; only Caddy reaches it.
-# caddy  : HTTPS for editor.18startup.com (free certificate, renews itself).
+# caddy  : HTTPS for EDITOR_PUBLIC_HOST (free certificate, renews itself).
 
 services:
   editor:
-    build: .
+    # Built by GitHub Actions on every push to main (.github/workflows/editor-image.yml).
+    image: ghcr.io/18startup-education/video-editor:latest
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:
       EDITOR_MODE: cloud
       EDITOR_ROOT: /editing
     volumes:
-      - /srv/editing:/editing              # tools, skills, remotion, projects, models (server disk)
-      - /srv/editor-home/claude:/root/.claude   # Claude Code sign-in + skills
+      - /srv/editor-data:/data                  # projects, public, assets, models, inbox (ONE volume: hard links)
+      - /srv/editor-home/claude:/root/.claude   # Claude Code sign-in (skills are copied in at start)
       - /srv/editor-home/config:/root/.config   # other app settings
     # Remotion's headless Chrome needs a bigger shared-memory area, or renders crash.
     shm_size: 2gb
-    # The RTX 4090.
+    # The graphics card.
     gpus: all
     # Leave room for the server itself. Adjust to the plan you buy.
     deploy:
@@ -28,6 +36,13 @@ services:
           memory: 28g
     expose:
       - "4317"
+    healthcheck:
+      # The bridge only answers requests addressed to EDITOR_PUBLIC_HOST ($$ = expanded inside the container).
+      test: ["CMD-SHELL", "curl -fsS -H \"Host: $$EDITOR_PUBLIC_HOST\" http://127.0.0.1:4317/api/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5m
+      retries: 3
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "5" }

@@ -4,7 +4,8 @@
 // slender characters with minimal faces; smooth looping idle motion (breathing, sway, pulse) + crisp actions on the words.
 // Canvas 1440 x 960. Every element has `at` (seconds on the video timeline) and draws on from there.
 import React from 'react';
-import {Easing, staticFile} from 'remotion';
+import {Easing} from 'remotion';
+import {staticFile} from '../media';
 import {loadFont} from '@remotion/google-fonts/Lato';
 
 const {fontFamily: LATO} = loadFont('normal', {weights: ['700', '900'], subsets: ['latin']});
