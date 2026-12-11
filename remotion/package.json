@@ -6,16 +6,24 @@
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "render": "remotion render src/index.ts Edit",
-    "tsc": "tsc"
+    "tsc": "tsc",
+    "lambda:policies": "node lambda-cli.mjs policies",
+    "lambda:check": "node lambda-cli.mjs policies validate",
+    "lambda:function": "node lambda-cli.mjs functions deploy --memory=3008 --disk=10240 --timeout=900",
+    "lambda:site": "node lambda-cli.mjs sites create src/index.ts --site-name=video-editor --public-dir=lambda-public",
+    "lambda:quotas": "node lambda-cli.mjs quotas"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1189.0",
+    "@aws-sdk/lib-storage": "3.1189.0",
     "@remotion/captions": "4.0.539",
     "@remotion/cli": "4.0.539",
     "@remotion/google-fonts": "4.0.539",
+    "@remotion/lambda": "4.0.539",
     "@remotion/layout-utils": "4.0.539",
     "@remotion/media": "4.0.539",
     "@remotion/media-utils": "4.0.539",

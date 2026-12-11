@@ -1,12 +1,12 @@
 // Video Editor bridge: the local back end for the "Video Editor" page in Content Studio.
 //
-// It runs Claude Code headless in D:\Editing, so every edit uses the same CLAUDE.md,
-// the same skills in ~/.claude/skills (long-form-whiteboard-animation, telugu-captions,
+// It runs Claude Code headless in the editing folder (the root of this repo), so every edit uses the same
+// CLAUDE.md, the same skills in skills/ (long-form-whiteboard-animation, telugu-captions,
 // resolve-handoff, remotion-*) and the same tools/ and remotion/ as editing in chat.
 // The page only talks to this server: list projects, upload raw footage, send chat
 // messages, stream Claude's replies, and show plans, storyboards, previews and finals.
 //
-// Start:  node D:\Editing\editor-bridge\server.mjs   (or double-click start.cmd)
+// Start:  node editor-bridge/server.mjs   (or double-click start.cmd)
 // Listens on 127.0.0.1 only. Every request needs the token in editor-bridge\token.txt,
 // and only the Studio origins below may call it from a browser.
 
@@ -19,11 +19,15 @@ import os from 'node:os';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { loadRemotionEnv, lambdaConfig, lambdaSupports, renderOnLambda } from './lambda-render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// EDITOR_ROOT moves the editing folder (the cloud server keeps it at /editing). Default: D:\Editing.
+// EDITOR_ROOT moves the editing folder (the cloud server keeps it at /editing). Default: the repo folder.
 const ROOT = process.env.EDITOR_ROOT ? path.resolve(process.env.EDITOR_ROOT) : path.resolve(HERE, '..');
 const PROJECTS = path.join(ROOT, 'projects');
+// Cloud rendering on Remotion Lambda: on when .env has the REMOTION_* settings (lambda-render.mjs).
+loadRemotionEnv(ROOT);
+const LAMBDA = lambdaConfig();
 // EDITOR_MODE=cloud: the bridge runs on a server behind HTTPS (Caddy) instead of on this PC.
 // Off by default, so the PC set-up behaves exactly as before.
 const CLOUD = process.env.EDITOR_MODE === 'cloud';
@@ -97,7 +101,7 @@ function findClaude() {
 // host's sign-in. Drop them so the editor uses the Claude Code login on this PC.
 function cleanEnv() {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^CLAUDE/i.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^CLAUDE|^REMOTION_AWS_|^REMOTION_LICENSE/i.test(k)) delete env[k];
   return env;
 }
 
@@ -105,23 +109,22 @@ function cleanEnv() {
 // The same set the edits in chat use: files, shell for python/ffmpeg/remotion, skills.
 const ALLOWED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'NotebookEdit', 'Task', 'WebSearch', 'WebFetch', 'TodoWrite'];
 
-// On the cloud server the editing folder and the skills folder are Linux paths, not D:\ / C:\.
-// CLAUDE.md and the skills are shared with the PC and keep their Windows paths, so the note says how to read them.
+// On the cloud server the note says it is Linux, so Claude uses Bash and forward slashes.
 const CLOUD_PATHS = () => `
-- This is the Linux cloud server, not the Windows PC. Where CLAUDE.md or a skill names a Windows path, read D:\\Editing as ${ROOT}, C:\\Users\\vinay\\.claude as ${path.join(os.homedir(), '.claude')}, and the Python312\\python.exe path as plain \`python\`. Use Bash (not PowerShell) and forward slashes.`;
+- This is the Linux cloud server, not a Windows PC. The editing folder is ${ROOT}. Use Bash (not PowerShell) and forward slashes.`;
 const notePaths = (note) => (CLOUD
-  ? (note.split('D:\\Editing').join(ROOT).split('C:\\Users\\vinay\\.claude').join(path.join(os.homedir(), '.claude')).replace(/\\/g, '/') + CLOUD_PATHS())
+  ? (note.replace(/\\/g, '/') + CLOUD_PATHS())
   : note);
 
 // Linux: start each job in its own process group, so Stop can end the whole tree
 // (Claude -> python -> ffmpeg / Remotion), as taskkill /T does on Windows.
 const OWN_GROUP = process.platform !== 'win32';
-const systemNote = (id) => `You are running behind the Video Editor page in Content Studio, the user's web front end for D:\\Editing. The current project is projects/${id}.
-- Follow D:\\Editing\\CLAUDE.md and the long-form-whiteboard-animation skill exactly: same intake, pipeline, rules and approval gates (plan, style frames, storyboard, preview, final). Load other skills (telugu-captions, resolve-handoff, remotion-*) when that skill says so. EXCEPTION: when the user asks for an animated story, lyric or story video in the illustrated style, or the project has work/story/, follow the story-animation skill instead (its own intake, story bible, character sheets, shots, approvals).
+const systemNote = (id) => `You are running behind the Video Editor page in Content Studio, the user's web front end for the editing folder (the current folder). The current project is projects/${id}.
+- Follow CLAUDE.md and the long-form-whiteboard-animation skill exactly: same intake, pipeline, rules and approval gates (plan, style frames, storyboard, preview, final). Load other skills (telugu-captions, resolve-handoff, remotion-*) when that skill says so. EXCEPTION: when the user asks for an animated story, lyric or story video in the illustrated style, or the project has work/story/, follow the story-animation skill instead (its own intake, story bible, character sheets, shots, approvals).
 - The user cannot see tool dialogs and cannot answer AskUserQuestion. Ask questions as a short numbered list in your reply, give your default for each, and end your turn to wait.
 - SendUserFile is not available here. Anything the user must see (storyboard sheets, style frames, before/after stills, previews, finals, .srt files, B-roll thumbnails, SFX files) goes in projects/${id}/out/ and you name it by file name in your reply. The page shows every file in out/ automatically, newest first.
 - Files the user attaches in the chat are saved in projects/${id}/work/attachments/ and named at the end of their message. Read them (for .docx or .zip, use Python to extract the text or files).
-- Skills: when the user asks to update a skill, or to save something "for future videos", edit the skill itself in C:\\Users\\vinay\\.claude\\skills\\<skill>\\SKILL.md, not only this project. When they ask for a new skill, create C:\\Users\\vinay\\.claude\\skills\\<kebab-name>\\SKILL.md with frontmatter (name, and a description that says what it does and when to use it), from their words and any attached file (an attached SKILL.md or skill .zip is installed as it is, after reading it). If the new skill should be part of video editing, ask whether to add a pointer to it in long-form-whiteboard-animation. Then rebuild Skills.docx as D:\\Editing\\CLAUDE.md says, and reply with the skill file changed or created and a short summary of what changed.
+- Skills: when the user asks to update a skill, or to save something "for future videos", edit the skill itself in skills/<skill>/SKILL.md (in this folder), not only this project. When they ask for a new skill, create skills/<kebab-name>/SKILL.md with frontmatter (name, and a description that says what it does and when to use it), from their words and any attached file (an attached SKILL.md or skill .zip is installed as it is, after reading it). If the new skill should be part of video editing, ask whether to add a pointer to it in long-form-whiteboard-animation. Then rebuild Skills.docx as CLAUDE.md says, remind the user to commit the skill change to git so the other editors get it, and reply with the skill file changed or created and a short summary of what changed.
 - Raw footage is in raw/, and may also sit loose in the project folder itself (folders the user opened from elsewhere on the PC are linked into projects/ as a junction). Use it from where it is; never move or delete the user's original files.
 - Keep the intake answers in work/brief.md and the plan as the two-column table in work/plan.md; the page shows both.
 - In a Testimonial / AlumniStory edit, srcParts (when present) lists the parts of the source video that play, end to end, in source seconds (remotion/src/srcparts.tsx): the user cuts footage on the timeline that way, and everything else is already timed to the result. Keep it: if you re-cut or rebuild the source video, apply srcParts to it first and then remove srcParts, so nothing the user cut comes back.
@@ -159,7 +162,7 @@ function listProjects() {
 }
 
 // ---------- open any folder on this PC as a project ----------
-// The tools, skills and renders all work on D:\Editing\projects\<name>, so a folder elsewhere
+// The tools, skills and renders all work on projects\<name> in the editing folder, so a folder elsewhere
 // is linked in with a directory junction (no copying, no admin rights): projects\<name> -> the folder.
 // raw\, work\ and out\ are created inside it when missing. Videos already sitting in the
 // folder itself show as footage too.
@@ -770,6 +773,25 @@ function startExport(id, mode, opts = {}) {
     });
   };
   const render = async (target, extra, from, to) => {
+    // Remotion Lambda when set up (.env): the footage the edit uses is uploaded once, the render runs
+    // on AWS and the file comes back here. If the cloud render fails, it renders on this PC instead.
+    if (LAMBDA && lambdaSupports(extra)) {
+      try {
+        await renderOnLambda({
+          cfg: LAMBDA, root: ROOT, comp: p.comp, props: JSON.parse(fs.readFileSync(p.file, 'utf8')), extra, target,
+          onProgress: (stage, frac) => { st.stage = stage; st.pct = from + (to - from) * frac; },
+          stopped: () => me.stopped,
+        });
+        st.where = 'cloud';
+        return;
+      } catch (e) {
+        if (me.stopped) throw e;
+        console.error('Cloud render failed, rendering on this PC:', e);
+        st.note = `The cloud render failed (${String(e.message || e).slice(0, 200)}), so it was rendered on this PC.`;
+        st.pct = from;
+      }
+    }
+    st.where = 'local';
     renderingNow.add(me);
     try {
       const level = renderingNow.size > 1 || os.freemem() < 5 * 1024 ** 3 ? 1 : 0;
@@ -2702,7 +2724,7 @@ const server = http.createServer(async (req, res) => {
       const link = projectPath(String(id || ''));
       let st;
       try { st = fs.lstatSync(link); } catch { throw httpError(404, 'Project not found.'); }
-      if (!st.isSymbolicLink()) throw httpError(400, 'This project lives in D:\\Editing\\projects itself, so it is not removed from here.');
+      if (!st.isSymbolicLink()) throw httpError(400, 'This project lives in the projects folder itself, so it is not removed from here.');
       if (jobs.has(id)) throw httpError(409, 'Stop the editor or the export on this project first.');
       fs.unlinkSync(link); // removes the junction only
       return send(res, 200, { ok: true });

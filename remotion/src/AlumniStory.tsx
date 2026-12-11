@@ -12,7 +12,8 @@ import {El, Elements} from './elements';
 import {Fx, FxWrap} from './effects';
 import {Grade} from './grade';
 import {GradeDefs, gradeCss, Vignette} from './look';
-import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {staticFile} from './media';
 import {loadFont} from '@remotion/google-fonts/Lato';
 import {BBScene, Blackboard} from './wb/Blackboard';
 

@@ -1,7 +1,8 @@
 // "The Elephant Who Wished for a Star" - a 10.5 s cut-paper stop-motion fairy tale, drawn as SVG paper pieces.
 // Motion is stepped on twos (15 fps) with a tiny per-step jitter so it reads as hand-moved paper.
 import React from 'react';
-import {AbsoluteFill, Audio, Sequence, random, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, Audio, Sequence, random, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {staticFile} from './media';
 import {loadFont} from '@remotion/google-fonts/Chewy';
 
 const {fontFamily} = loadFont();

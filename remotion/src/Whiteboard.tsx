@@ -1,5 +1,6 @@
 import React from 'react';
-import {AbsoluteFill, Freeze, OffthreadVideo, Img, Sequence, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, Freeze, OffthreadVideo, Img, Sequence, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {staticFile} from './media';
 import {loadFont as loadLatoWB} from '@remotion/google-fonts/Lato';
 import {loadFont as loadHand} from '@remotion/google-fonts/PatrickHand';
 import {C, Person, PersonProps, Laptop, Phone, HeartBubble, SpeechDots, ThoughtScribble, QMark, Flag, Road, Rocket, AlarmClock, Cab, Office, Meeting, House, Shoe, Shop, Notebook, Tick, Cross, Bulb, TV, Podium, Newspaper} from './wb/Illustrations';

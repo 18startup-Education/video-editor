@@ -1,4 +1,4 @@
-// Rebuilds D:\Editing\Skills.docx from every SKILL.md in C:\Users\vinay\.claude\skills.
+// Rebuilds Skills.docx (in the editing folder) from every SKILL.md in skills/.
 // Run after ANY skill is added, changed, merged or removed:  node tools\skills_doc\build_skills_doc.js
 const fs = require('fs');
 const path = require('path');
@@ -7,7 +7,7 @@ const {
   AlignmentType, HeadingLevel, BorderStyle, LevelFormat,
 } = require('docx');
 
-const SKILLS = 'C:/Users/vinay/.claude/skills';
+const SKILLS = path.join(__dirname, '..', '..', 'skills');
 const OUT = path.join(__dirname, '..', '..', 'Skills.docx');
 
 // Plain-language descriptions shown in the document (the SKILL.md descriptions are written for Claude).
@@ -16,7 +16,7 @@ const FRIENDLY = {
   'ads': 'Turns a talking-head clip into a 9:16 promotional ad reel: testimonials-style editing with lots of full-frame B-roll (each shot unique, cuts on exact frames), white-box captions with black text and orange keywords (auto-corrected first), a whiteboard only where a point needs explaining (sliding down from the top while the speaker moves into the bottom half), and a full-screen hand-drawn "Register Now" button at the end. Logo at 70%, music and voice levels as set in the editor.',
   'alumni-stories': 'Turns a one-person "Alumni Stories" clip (someone talking to camera about an alumnus) into a 9:16 Instagram reel: blackboard animation (black background, thin white lines, orange only on the key point) over the top half, the user\'s B-roll full frame on black with rounded corners, auto captions with a spelling review, the 18 logo top-right, storyboard before any render.',
   'testimonials': 'Turns a two-person testimonial / founder chat into a 9:16 Instagram reel: camera stays on whoever is speaking (sometimes both, slide with slight blur only between left and right), full-frame B-roll on program-experience lines, a whiteboard that jump-cuts in over the top half only for the startup and the roadmap, black-box captions with yellow keywords inside the Instagram safe zone (lower only while a whiteboard is on), jump cuts out of every whiteboard, flicker-free B-roll that starts on the line it shows, laughs and reactions kept, the 18 logo top-right at 70% and low background music.',
-  'long-form-whiteboard-animation': 'The main editing skill, used for every video in D:\\Editing. It merges every skill used in past edits into one file, in 9 parts.',
+  'long-form-whiteboard-animation': 'The main editing skill, used for every video in the editing folder. It merges every skill used in past edits into one file, in 9 parts.',
   'telugu-captions': 'Word-by-word captions for Telugu (Tenglish) videos. Your script is the caption text; ElevenLabs Scribe gives only the timing. Not used in any edit yet.',
   'resolve-handoff': 'Exports the cut, subtitles and a transparent graphics layer so an edit can be finished in DaVinci Resolve (free edition). Not used in any edit yet.',
   'remotion-best-practices': 'Remotion (official): the starting point that routes to the other Remotion skills.',
