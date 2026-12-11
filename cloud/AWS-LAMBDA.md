@@ -52,7 +52,7 @@ The region is already `ap-southeast-2`. Then run:
 
 ```
 cd remotion
-npm run lambda:check       # all lines should be ✅
+npm run lambda:check       # lists the function and site (real calls); lambda:validate checks the IAM policy
 npm run lambda:function    # prints the function name, e.g. remotion-render-4-0-539-mem3008mb-disk10240mb-900sec
 npm run lambda:site        # prints the Serve URL, https://remotionlambda-apsoutheast2-xxxx.s3.ap-southeast-2.amazonaws.com/sites/video-editor/index.html
 ```
@@ -106,4 +106,4 @@ After that, Export renders in the cloud. If the cloud render fails, the bridge r
 - Function `remotion-render-4-0-539-mem3008mb-disk10240mb-900sec`
 - Bucket `remotionlambda-apsoutheast2-aefyprh2md`
 - Serve URL `https://remotionlambda-apsoutheast2-aefyprh2md.s3.ap-southeast-2.amazonaws.com/sites/video-editor/index.html`
-- `npm run lambda:check` always shows ❌ for S3 and Lambda here: it doesn't send the region, and the account denies anything outside Sydney. Real calls work.
+- `npm run lambda:validate` always shows ❌ for S3 and Lambda here: it does not send the region, and the account denies anything outside Sydney. `npm run lambda:check` makes real calls and works.
