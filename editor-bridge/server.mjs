@@ -25,6 +25,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // EDITOR_ROOT moves the editing folder (the cloud server keeps it at /editing). Default: the repo folder.
 const ROOT = process.env.EDITOR_ROOT ? path.resolve(process.env.EDITOR_ROOT) : path.resolve(HERE, '..');
 const PROJECTS = path.join(ROOT, 'projects');
+// git ignores projects/, so a fresh clone has none: make it here, or linking a folder in fails (ENOENT).
+fs.mkdirSync(PROJECTS, { recursive: true });
 // Cloud rendering on Remotion Lambda: on when .env has the REMOTION_* settings (lambda-render.mjs).
 loadRemotionEnv(ROOT);
 const LAMBDA = lambdaConfig();
