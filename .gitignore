@@ -44,3 +44,7 @@ desktop.ini
 # Built-in skills synced by Claude (not ours)
 skills/synced/
 skills/.trash/
+
+# Left by lambda-*-cli.mjs when a cloud render fails (lets render-guard allow a local fallback)
+.cloud-render-failed
+cloud/*.log

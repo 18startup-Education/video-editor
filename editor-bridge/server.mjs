@@ -20,6 +20,8 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { loadRemotionEnv, lambdaConfig, lambdaSupports, renderOnLambda } from './lambda-render.mjs';
+import { createStories } from './stories.mjs';
+import { watchUsage } from './usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // EDITOR_ROOT moves the editing folder (the cloud server keeps it at /editing). Default: the repo folder.
@@ -109,7 +111,9 @@ function cleanEnv() {
 
 // Tools the editor may use without asking (nobody is at a terminal to approve).
 // The same set the edits in chat use: files, shell for python/ffmpeg/remotion, skills.
-const ALLOWED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'NotebookEdit', 'Task', 'WebSearch', 'WebFetch', 'TodoWrite'];
+// ElevenLabs (voices, sound): allowed by the user so the editor can make voice lines itself. It spends
+// ElevenLabs credits without asking each time.
+const ALLOWED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'NotebookEdit', 'Task', 'WebSearch', 'WebFetch', 'TodoWrite', 'mcp__plugin_elevenlabs_elevenlabs'];
 
 // On the cloud server the note says it is Linux, so Claude uses Bash and forward slashes.
 const CLOUD_PATHS = () => `
@@ -121,6 +125,8 @@ const notePaths = (note) => (CLOUD
 // Linux: start each job in its own process group, so Stop can end the whole tree
 // (Claude -> python -> ffmpeg / Remotion), as taskkill /T does on Windows.
 const OWN_GROUP = process.platform !== 'win32';
+// Every render the AI runs goes to AWS Lambda: render-guard.mjs refuses local renders unless the cloud just failed.
+const RENDER_GUARD = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `node "${path.join(ROOT, 'editor-bridge', 'render-guard.mjs').replace(/\\/g, '/')}"` }] }] } });
 const systemNote = (id) => `You are running behind the Video Editor page in Content Studio, the user's web front end for the editing folder (the current folder). The current project is projects/${id}.
 - Follow CLAUDE.md and the long-form-whiteboard-animation skill exactly: same intake, pipeline, rules and approval gates (plan, style frames, storyboard, preview, final). Load other skills (telugu-captions, resolve-handoff, remotion-*) when that skill says so. EXCEPTION: when the user asks for an animated story, lyric or story video in the illustrated style, or the project has work/story/, follow the story-animation skill instead (its own intake, story bible, character sheets, shots, approvals).
 - The user cannot see tool dialogs and cannot answer AskUserQuestion. Ask questions as a short numbered list in your reply, give your default for each, and end your turn to wait.
@@ -132,6 +138,7 @@ const systemNote = (id) => `You are running behind the Video Editor page in Cont
 - In a Testimonial / AlumniStory edit, srcParts (when present) lists the parts of the source video that play, end to end, in source seconds (remotion/src/srcparts.tsx): the user cuts footage on the timeline that way, and everything else is already timed to the result. Keep it: if you re-cut or rebuild the source video, apply srcParts to it first and then remove srcParts, so nothing the user cut comes back.
 - The volumes, fades and colour set on the editor's timeline (voiceVolume, music.volume/duckVolume, sounds and element volumes, fadeIn/fadeOut, grade) are the user's own choices, even when they differ from the skill's defaults or from an earlier preview. Every export (preview or final) renders them exactly as set: never remix, replace or re-encode the exported audio, never normalise it (no loudnorm, no -14 LUFS pass, no limiter), never put back an earlier or \"original\" level, and never change those settings unless the user asks. If one looks wrong (for example the voice clips at a high volume), export as set anyway, then say so in your reply and suggest a value.
 - Keep replies short and in plain language; the user reads them in a chat panel.
+- RENDERING: render every video on AWS Lambda, never on this PC first. Use \`node editor-bridge/lambda-render-cli.mjs <Composition> <props.json> <out.mp4> --crf=18 2>&1 | tee projects/<name>/work/render.log\` (e.g. Composition Chintu with projects/Chintu/work/edit.json). Exit 0 = done in the cloud (about 1-2 minutes). Only if it exits 1 (cloud failed) or 2 (not set up), say so in your reply and then render locally with \`npx remotion render\`. Never start with \`npx remotion render\`: a local render takes 15 minutes at full CPU. Storyboard stills also render on Lambda (one Lambda per frame, about 30 s for a whole storyboard): \`node editor-bridge/lambda-still-cli.mjs <Composition> <props.json> <outDir> --every=60 --offset=2 --duration=<frames> [--frames=key,frames] [--scale=0.5] 2>&1 | tee projects/<name>/work/stills.log\`; it writes <outDir>/frame_<NNNNN>.jpg. Never \`npx remotion still\` unless that exits 1 or 2. After any change to remotion/src, upload the code first (\`cd remotion && npm run lambda:site\`), or the cloud renders the old version.
 - PROGRESS BAR: the chat shows a progress bar for your turn, driven only by markers you write. At the very start of EVERY turn, before any tool call, write one line \`[[progress 0/N: first step]]\` where N is the number of steps this request needs (a quick answer is 1 step). Each time you finish a step write \`[[progress k/N: next step]]\` (k = steps done; the label is the step now starting, a few plain words like "rendering the storyboard"). If the work turns out bigger, raise N. End with \`[[progress N/N: done]]\`. Put each marker on its own line; the page hides them, so never mention them.`;
 
 // ---------- project paths ----------
@@ -481,12 +488,79 @@ function setProgress(id, dir, me, patch) {
   emit(id, dir, { kind: 'progress', ...me.progress }, false);
 }
 
+// A render the AI starts itself (npx remotion render ... > work/render.log) is the longest part of a turn,
+// and its own log says exactly how far it is. While a turn runs, the newest work/*.log written since the
+// turn began is read every 2 s: "Bundling 40%", "Rendered 292/1727, time remaining: 15m 46s", "Encoded 900/1727".
+// The page shows that (frames and Remotion's time left) instead of the AI's step markers.
+const toSecs = (s) => {
+  const m = String(s || '').match(/(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?!s))?\s*(?:(\d+)\s*s)?/);
+  if (!m || !(m[1] || m[2] || m[3])) return null;
+  return (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+};
+function readRenderProgress(dir, since) {
+  const work = path.join(dir, 'work');
+  let newest = null;
+  try {
+    for (const f of fs.readdirSync(work)) {
+      if (!f.endsWith('.log')) continue;
+      const full = path.join(work, f);
+      const st = fs.statSync(full);
+      if (st.mtimeMs < since || Date.now() - st.mtimeMs > 45000) continue; // not this turn's, or finished
+      if (!newest || st.mtimeMs > newest.st.mtimeMs) newest = { full, st };
+    }
+  } catch { return null; }
+  if (!newest) return null;
+  const len = Math.min(newest.st.size, 16384);
+  const b = Buffer.alloc(len);
+  try { const fd = fs.openSync(newest.full, 'r'); fs.readSync(fd, b, 0, len, newest.st.size - len); fs.closeSync(fd); } catch { return null; }
+  const lines = b.toString('utf8').split(/[\r\n]+/).filter(Boolean).reverse();
+  for (const l of lines) {
+    const c = l.match(/^\[cloud\] (.+?) (\d+)%$/);
+    if (c) return { phase: 'cloud', stage: c[1], done: Number(c[2]), total: 100, eta: null, at: Date.now() };
+    if (/^\[cloud\] (wrote|render failed|stills failed)/.test(l)) return null;
+    let m = l.match(/Encoded (\d+)\/(\d+)/);
+    if (m) return { phase: 'encoding', done: Number(m[1]), total: Number(m[2]), eta: null, at: Date.now() };
+    m = l.match(/Rendered (\d+)\/(\d+)(?:,\s*time remaining:\s*(.+))?/);
+    if (m) return { phase: 'rendering', done: Number(m[1]), total: Number(m[2]), eta: toSecs(m[3]), at: Date.now() };
+    m = l.match(/Bundling (\d+)%/);
+    if (m) return { phase: 'bundling', done: Number(m[1]), total: 100, eta: null, at: Date.now() };
+    if (/EXIT \d+/.test(l)) return null;
+  }
+  return null;
+}
+function watchRender(id, dir, me) {
+  const since = me.progress?.started || Date.now();
+  let last = '';
+  me.renderTimer = setInterval(() => {
+    const r = readRenderProgress(dir, since);
+    const key = r ? `${r.phase}${r.done}/${r.total}/${r.eta}` : '';
+    if (key === last) return;
+    last = key;
+    setProgress(id, dir, me, { render: r });
+  }, 2000);
+}
+
+// Lambda cost of the cloud renders a turn ran: lambda-render-cli.mjs ends with "[cloud] wrote … cost $0.097".
+function cloudCost(dir, since) {
+  let cost = 0, renders = 0;
+  try {
+    for (const f of fs.readdirSync(path.join(dir, 'work'))) {
+      if (!f.endsWith('.log')) continue;
+      const full = path.join(dir, 'work', f);
+      if (fs.statSync(full).mtimeMs < since) continue;
+      for (const m of fs.readFileSync(full, 'utf8').matchAll(/\[cloud\] wrote .*?cost \$([\d.]+)/g)) { cost += Number(m[1]) || 0; renders++; }
+    }
+  } catch {}
+  return { cost: Math.round(cost * 1000) / 1000, renders };
+}
+const usageLive = (id, dir) => (u) => emit(id, dir, { kind: 'usage-live', ...u }, false);
+
 function runTurn(id, text) {
   const dir = projectPath(id);
   if (jobs.has(id)) throw busyError(id);
   const session = readSession(dir);
   const guard = timelineGuard(id, dir);
-  const args = ['-p', text, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', ...ALLOWED_TOOLS, '--append-system-prompt', notePaths(systemNote(id)) + (guard?.note || '')];
+  const args = ['-p', text, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', ...ALLOWED_TOOLS, '--settings', RENDER_GUARD, '--append-system-prompt', notePaths(systemNote(id)) + (guard?.note || '')];
   if (session.sessionId) args.push('--resume', session.sessionId);
 
   emit(id, dir, { kind: 'user', text });
@@ -495,7 +569,9 @@ function runTurn(id, text) {
   const me = { id, child, stopped: false };
   jobs.set(id, me);
   emit(id, dir, { kind: 'state', running: true }, false);
-  setProgress(id, dir, me, { done: 0, total: 0, label: '', started: Date.now(), typical: typicalSeconds(dir) });
+  setProgress(id, dir, me, { done: 0, total: 0, label: '', started: Date.now(), typical: typicalSeconds(dir), render: null });
+  watchRender(id, dir, me);
+  me.usage = watchUsage(`turn:${id}`, { root: () => me.child?.pid, onTick: usageLive(id, dir) });
 
   let buf = '';
   let sawResult = false;
@@ -541,6 +617,9 @@ function runTurn(id, text) {
   child.stderr.on('data', (c) => { err = (err + c.toString('utf8')).slice(-4000); });
   child.on('error', (e) => emit(id, dir, { kind: 'error', text: `Could not start Claude Code: ${e.message}` }));
   child.on('close', (code) => {
+    clearInterval(me.renderTimer);
+    const use = me.usage.stop();
+    emit(id, dir, { kind: 'usage', label: 'This turn', ...use, lambda: { ...use.lambda, ...cloudCost(dir, me.progress?.started || 0) } });
     const stopped = me.stopped;
     if (jobs.get(id) === me) jobs.delete(id);
     if (!sawResult) emit(id, dir, stopped ? { kind: 'note', text: 'Stopped.' } : { kind: 'error', text: `The editor stopped unexpectedly (exit ${code}). ${err.trim().split('\n').slice(-3).join(' ')}` });
@@ -653,14 +732,18 @@ function propsFor(dir) {
     .map(([n, comp]) => ({ file: path.join(dir, 'work', n), comp }))
     .filter((p) => fs.existsSync(p.file))
     .sort((a, b) => fs.statSync(b.file).mtimeMs - fs.statSync(a.file).mtimeMs);
-  if (all.length > 1 && all[0].comp === 'Edit' && bareEdit(all[0].file)) return all[1];
-  return all[0] || null;
+  const pick = all.length > 1 && all[0].comp === 'Edit' && bareEdit(all[0].file) ? all[1] : all[0] || null;
+  // A paper-animation edit.json (Chintu, LieBalloon) names its own composition; the timeline still edits it.
+  if (pick && pick.comp === 'Edit') {
+    try { const c = JSON.parse(fs.readFileSync(pick.file, 'utf8')).composition; if (typeof c === 'string' && /^[A-Za-z][\w-]*$/.test(c)) return { ...pick, comp: c }; } catch {}
+  }
+  return pick;
 }
 const oneSource = (c) => !!c && (c.comp === 'Testimonial' || c.comp === 'AlumniStory');
 // Timeline changes from the page write work/edit.json (one-source layouts have their own, layoutEdit).
 function editLayoutOnly(dir) {
   const p = propsFor(dir);
-  if (p && p.comp !== 'Edit') throw httpError(400, `This video uses the ${p.comp} layout (work/${path.basename(p.file)}), which the timeline can show but not change. Ask the AI editor to make this change.`);
+  if (p && p.comp !== 'Edit' && path.basename(p.file) !== 'edit.json') throw httpError(400, `This video uses the ${p.comp} layout (work/${path.basename(p.file)}), which the timeline can show but not change. Ask the AI editor to make this change.`);
 }
 
 // Same as tools/render.py stage_public(): hard-link every projects/… or assets/… file the props name into public/.
@@ -723,8 +806,9 @@ function startExport(id, mode, opts = {}) {
   const st = { mode, state: 'running', stage: 'Starting', pct: 0, file: null, size: null, error: null, started: Date.now() };
   exportState.set(id, st);
   // job.child is swapped per step so Stop (taskkill /T) always hits the running process.
-  const me = { id, kind: 'export', child: null, stopped: false };
+  const me = { id, kind: 'export', child: null, stopped: false, cloud: false, cloudCost: 0 };
   jobs.set(id, me);
+  me.usage = watchUsage(`export:${id}`, { root: () => me.child?.pid, cloud: () => me.cloud, onTick: usageLive(id, dir) });
   const runTemp = path.join(os.tmpdir(), `edrun-export-${process.pid}-${Date.now()}`);
   fs.mkdirSync(runTemp, { recursive: true });
   const runEnv = { ...process.env, TEMP: runTemp, TMP: runTemp, EDRUN_DIR: runTemp, EDRUN_BASE: os.tmpdir() };
@@ -778,20 +862,22 @@ function startExport(id, mode, opts = {}) {
     // Remotion Lambda when set up (.env): the footage the edit uses is uploaded once, the render runs
     // on AWS and the file comes back here. If the cloud render fails, it renders on this PC instead.
     if (LAMBDA && lambdaSupports(extra)) {
+      me.cloud = true;
       try {
-        await renderOnLambda({
+        const done = await renderOnLambda({
           cfg: LAMBDA, root: ROOT, comp: p.comp, props: JSON.parse(fs.readFileSync(p.file, 'utf8')), extra, target,
           onProgress: (stage, frac) => { st.stage = stage; st.pct = from + (to - from) * frac; },
           stopped: () => me.stopped,
         });
         st.where = 'cloud';
+        me.cloudCost += Number(String(done?.costs || '').replace(/[^\d.]/g, '')) || 0;
         return;
       } catch (e) {
         if (me.stopped || e.noFallback) throw e;
         console.error('Cloud render failed, rendering on this PC:', e);
         st.note = `The cloud render failed (${String(e.message || e).slice(0, 200)}), so it was rendered on this PC.`;
         st.pct = from;
-      }
+      } finally { me.cloud = false; }
     }
     st.where = 'local';
     renderingNow.add(me);
@@ -935,6 +1021,8 @@ function startExport(id, mode, opts = {}) {
     for (const f of fs.readdirSync(tmpDir)) if (/^export_/.test(f)) fs.rmSync(path.join(tmpDir, f), { force: true });
   }).finally(() => {
     if (jobs.get(id) === me) jobs.delete(id);
+    const use = me.usage.stop();
+    emit(id, dir, { kind: 'usage', label: mode === 'preview' ? 'Export: preview' : mode === 'final' ? 'Export: final' : 'Export', ...use, lambda: { ...use.lambda, cost: Math.round(me.cloudCost * 1000) / 1000, renders: st.where === 'cloud' ? 1 : 0 } });
     drainQueue(id);
     st.ended = Date.now();
     try { fs.rmSync(runTemp, { recursive: true, force: true }); } catch {}
@@ -2672,6 +2760,9 @@ const server = http.createServer(async (req, res) => {
     // time, so a skill made in the AI editor chat shows up in the 1st draft choices straight away.
     if (parts[1] === 'skills') return send(res, 200, { skills: await listSkills() });
 
+    // Daily moral stories (stories.mjs): GET /api/stories, POST /api/stories/<action> {day, …}
+    if (parts[1] === 'stories') return send(res, 200, await stories.route(req, parts, () => readJson(req)));
+
     // GET /api/health
     if (parts[1] === 'health') return send(res, 200, { ok: true, root: ROOT, claude: findClaude(), busy: [...jobs.keys()], gpuWhisper: gpuWhisperReady() });
 
@@ -3008,6 +3099,10 @@ if (CLOUD && (!PUBLIC_HOST || SHARED_SECRET.length < 32)) {
   console.error('Cloud mode needs EDITOR_PUBLIC_HOST and an EDITOR_SHARED_SECRET of 32+ characters.');
   process.exit(1);
 }
+// The daily story clock: a new script every morning, the video once every voice is set.
+const stories = createStories({ renderGuard: RENDER_GUARD, root: ROOT, projects: PROJECTS, findClaude, cleanEnv, tools: ALLOWED_TOOLS, jobs, readRenderProgress, httpError });
+if (!CLOUD) stories.start();
+
 server.listen(PORT, LISTEN, () => {
   console.log(`Video Editor bridge on http://${LISTEN}:${PORT}${CLOUD ? ` (cloud: https://${PUBLIC_HOST})` : ''}`);
   console.log(`Editing folder: ${ROOT}`);

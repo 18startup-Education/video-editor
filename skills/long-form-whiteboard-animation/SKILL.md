@@ -39,7 +39,7 @@ Ask in one round (AskUserQuestion, max 4 questions per call). Skip anything the 
 Always ask:
 1. **Cleanup** - are pauses, fillers, false starts and retakes already removed (I only verify), or should I cut them (Part 2 (raw-cut))?
 2. **Colour grade** - already graded (leave untouched), or should I grade it? If me: the approved Part 6 (18s-canvas-color-grade), the Part 9 (my-style) base, or a new look (before/after still for approval).
-3. **Subtitles / captions** - should I generate subtitles or captions for this video, or not?
+3. **Subtitles / captions** - should I generate subtitles or captions for this video, or not? Exception: animated kids' stories in the paper-animation style never get captions burned into the video, even when the answer is "yes, burned in"; at most a separate .srt file is delivered beside the video (the user removed burned-in captions from a paper-animation story after its first storyboard).
 Ask when relevant:
 4. **Format and length** - 9:16 Short, 16:9 long-form or both; target duration (default 1080p mp4).
 5. **Language and script** - English, Telugu or Tenglish; is there a script for caption text?
@@ -70,6 +70,7 @@ Save the answers to `projects/<name>/work/brief.md` and reuse them on re-edits.
 - Convert HDR to SDR first.
 - Frame-accurate source before any render: re-encode the source to `work/source_<fps>cfr.mp4` (`-c:v libx264 -crf 12 -g 12 -bf 0 -fps_mode cfr`, audio copied) and point `edit.json` at it. Remotion's OffthreadVideo repeated ~40% of frames from a Filmora h264 export (visible lag). After every render, compare unique frames on a speaker-only stretch: `mpdecimate` count of the render must match the source.
 - Do not run `tools/storyboard.py` and `tools/render.py` at the same time (both rebuild `public/`).
+- **Renders run in the cloud (AWS Lambda) when `.env`/`.env.local` has the `REMOTION_*` settings** (cloud/AWS-LAMBDA.md), so the laptop stays free: `render.py --mode preview|final` and the editor's Export upload the footage the edit uses to S3 once, render on Lambda and download the MP4 to `out/`. If the cloud render fails it renders on this PC by itself and says so; `--local` forces this PC. Stills and storyboards still render on this PC. **After any change to `remotion/src`** (new composition, new whiteboard art, a style change) run `cd remotion; npm run lambda:site` BEFORE a cloud render, or Lambda renders the old templates (a new composition fails and falls back to this PC). Check it is set up: `node editor-bridge/lambda-render-cli.mjs --check`.
 - A re-edit of one section still delivers the FULL video.
 - Never invent logos or numbers; use files from `assets/`.
 - `projects/<name>/work/edit.json` drives the Remotion composition "Edit" (see `remotion/src/Edit.tsx` for the schema).
@@ -105,7 +106,7 @@ Save the answers to `projects/<name>/work/brief.md` and reuse them on re-edits.
 - **Split-screen opener title = exactly the user's words** (e.g. "Welcome to / 18startup"), no added words; set `qmarks: false` when the title is not a question.
 - **Screenshots sent during review**: add each one to the whiteboard where its moment is spoken (fade out the previous shot with `out`, then bring in the new one).
 - **Bottom cards**: superseded on Program Overview. No white cards above the captions; use whiteboard scenes.
-- **Final export = its own HQ render** (replaced on Understanding Investors): never rename the preview to the final. Render the final at 1080p with `npx remotion render src/index.ts Edit <out> --props=<edit.json> --scale=1 --crf=14 --x264-preset=slow --jpeg-quality=100` (`render.py --mode final` renders 4K, scale 2), then audio_polish, re-check resolution, mpdecimate count and peak, copy the captions .srt beside it, then delete the previews and storyboard sheets. The user asked "did you export HD quality?" after a preview-settings final (CRF 18) and had it re-rendered.
+- **Final export = its own HQ render** (replaced on Understanding Investors): never rename the preview to the final. Render the final at 1080p in the cloud with `node editor-bridge/lambda-render-cli.mjs Edit <edit.json> <out> --scale=1 --crf=14 --x264-preset=slow --jpeg-quality=100` (exit 1 = cloud failed: rerun the same flags with `npx remotion render src/index.ts Edit <out> --props=<edit.json> ...` on this PC) (`render.py --mode final` renders 4K, scale 2), then audio_polish, re-check resolution, mpdecimate count and peak, copy the captions .srt beside it, then delete the previews and storyboard sheets. The user asked "did you export HD quality?" after a preview-settings final (CRF 18) and had it re-rendered.
 
 #### Learned on Orientation (Nov 2026, keep doing these)
 - **Caption order (always, two steps)**: 1) generate the .srt file FIRST and send it; 2) THEN show the comparison table `| # | Before (speech-to-text) | After (caption) | Change | Note |` in chat. Never the table without the .srt, never the table first.

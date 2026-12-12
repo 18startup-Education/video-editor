@@ -9,6 +9,7 @@ import {Bus, F1, Wheel, Stopwatch, Chip, Play, Ambulance, Medkit, Heart, Badge, 
 import {Ruler, Train, Plane, Cotton, Steel, Couch, Nested, Engine} from './wb/ValidationArt';
 import {Shield, Hourglass, Megaphone, Magnifier, Castle, Copy, Scooter, Times} from './wb/Validation2Art';
 import {Mic, Stage, Door, Deck, VideoCall} from './wb/TestimonialArt';
+import {Stick, ProductBox, StickProps, Skateboard, Bicycle} from './wb/StickArt';
 
 const {fontFamily: HAND} = loadHand('normal', {weights: ['400'], subsets: ['latin']});
 const {fontFamily: LATO_WB} = loadLatoWB('normal', {weights: ['700', '900'], subsets: ['latin']});
@@ -51,6 +52,9 @@ export type WBArt =
   | {kind: 'ruler' | 'train' | 'cotton' | 'steel' | 'couch' | 'engine'; x: number; y: number; s?: number; at: number}
   | {kind: 'plane'; x: number; y: number; s?: number; at: number; jet?: boolean}
   | {kind: 'mic' | 'stage' | 'door' | 'deck' | 'videocall' | 'shield' | 'hourglass' | 'megaphone' | 'magnifier' | 'castle' | 'copy' | 'scooter' | 'times'; x: number; y: number; s?: number; at: number}
+  | ({kind: 'stick'} & Omit<StickProps, 't'>)
+  | {kind: 'productbox'; x: number; y: number; s?: number; at: number; basic?: boolean}
+  | {kind: 'skateboard' | 'bicycle'; x: number; y: number; s?: number; at: number}
   | {kind: 'nested'; x: number; y: number; s?: number; at: number; samAt?: number; somAt?: number}
   | {kind: 'tile'; x: number; y: number; s?: number; at: number; fill?: 'white' | 'yellow' | 'orange' | 'grey'}
   | {kind: 'scale'; x: number; y: number; s?: number; at: number; tilt?: number; tiltAt?: number; left?: {text: string; at: number}[]; right?: {text: string; at: number}[]};
@@ -319,6 +323,10 @@ const Art: React.FC<{a: WBArt; t: number}> = ({a, t}) => {
     case 'deck': return <Deck {...a} t={t} />;
     case 'videocall': return <VideoCall {...a} t={t} />;
     case 'stage': return <Stage {...a} t={t} />;
+    case 'stick': return <Stick {...a} t={t} />;
+    case 'productbox': return <ProductBox {...a} t={t} />;
+    case 'skateboard': return <Skateboard {...a} t={t} />;
+    case 'bicycle': return <Bicycle {...a} t={t} />;
   }
 };
 

@@ -110,18 +110,12 @@ function s3Client(s3, region) {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Renders one export on Lambda.
- * @param {object} a
- * @param {object} a.cfg       lambdaConfig()
- * @param {string} a.root      the editing folder
- * @param {string} a.comp      composition id (Edit, Testimonial, ...)
- * @param {object} a.props     the props (work/edit.json etc.)
- * @param {string[]} a.extra   the local render's CLI flags (codec, crf, scale, ...)
- * @param {string} a.target    where the finished file goes
- * @param {(stage: string, frac: number) => void} a.onProgress  frac 0..1 over the whole job
- * @param {() => boolean} a.stopped  true once the user pressed Stop
+ * Uploads every projects/... and assets/... file the props name (once; see the top of this file) and
+ * signs a link for each. Shared by video renders and storyboard stills.
+ * onProgress(stage, frac) runs from 0 to 0.3 over the upload.
+ * @returns {{ lambda: any, bucket: string, __mediaUrls: Record<string, string> }}
  */
-export async function renderOnLambda({ cfg, root, comp, props, extra, target, onProgress, stopped }) {
+export async function stageMedia({ cfg, root, props, onProgress = () => {}, stopped = () => false }) {
   const { lambda, s3, Upload } = loadLibs(root);
   const client = s3Client(s3, cfg.region);
   const check = () => { if (stopped()) throw new Error('cancelled'); };
@@ -187,6 +181,24 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
   for (const f of files) {
     __mediaUrls[f.rel] = await lambda.presignUrl({ region: cfg.region, bucketName: bucket, objectKey: f.key, expiresInSeconds: SIGNED_FOR });
   }
+  return { lambda, s3, client, bucket, __mediaUrls };
+}
+
+/**
+ * Renders one export on Lambda.
+ * @param {object} a
+ * @param {object} a.cfg       lambdaConfig()
+ * @param {string} a.root      the editing folder
+ * @param {string} a.comp      composition id (Edit, Testimonial, ...)
+ * @param {object} a.props     the props (work/edit.json etc.)
+ * @param {string[]} a.extra   the local render's CLI flags (codec, crf, scale, ...)
+ * @param {string} a.target    where the finished file goes
+ * @param {(stage: string, frac: number) => void} a.onProgress  frac 0..1 over the whole job
+ * @param {() => boolean} a.stopped  true once the user pressed Stop
+ */
+export async function renderOnLambda({ cfg, root, comp, props, extra, target, onProgress, stopped }) {
+  const { lambda, s3, client, bucket, __mediaUrls } = await stageMedia({ cfg, root, props, onProgress, stopped });
+  const check = () => { if (stopped()) throw new Error('cancelled'); };
   const attempt = async () => {
     onProgress('Starting the cloud render', 0.3);
     const { renderId, bucketName } = await lambda.renderMediaOnLambda({
@@ -200,6 +212,10 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
       forceBucketName: bucket,
       maxRetries: 2,
       enableCancellation: true,
+      // How many Lambdas render one video at once. A new AWS account may run only 10 at a time
+      // (npm run lambda:quotas); the render also needs 1 for itself, so 8 leaves room.
+      // Raise REMOTION_LAMBDA_CONCURRENCY in .env once AWS has raised the limit (50 tested best).
+      concurrency: Number(process.env.REMOTION_LAMBDA_CONCURRENCY) || 8,
       ...(process.env.REMOTION_LICENSE_KEY ? { licenseKey: process.env.REMOTION_LICENSE_KEY } : {}),
       ...optionsFromArgs(extra),
     });
@@ -223,8 +239,8 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
     }
   };
 
-  // The AWS account runs only so many Lambdas at once (10 on a new account). When another export,
-  // or a stopped one still winding down, holds them, wait and try again instead of failing.
+  // The AWS account runs only so many Lambdas at once. When another export, or a stopped one still
+  // winding down, holds them, wait and try again instead of failing.
   let prog, renderId, bucketName;
   for (let i = 0; ; i++) {
     try { ({ prog, renderId, bucketName } = await attempt()); break; }
@@ -234,9 +250,9 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
         if (busy) e.message = `The cloud is busy: the AWS account's limit on Lambdas running at once was still reached after ${BUSY_WAITS.length} tries. ${e.message}`;
         throw e;
       }
-      for (let s = BUSY_WAITS[i]; s > 0; s--) {
+      for (let sec = BUSY_WAITS[i]; sec > 0; sec--) {
         if (stopped()) throw new Error('cancelled');
-        onProgress(`Cloud busy (another render is using it), trying again in ${s}s`, 0.3);
+        onProgress(`Cloud busy (another render is using it), trying again in ${sec}s`, 0.3);
         await pause(1000);
       }
     }
@@ -257,4 +273,50 @@ export async function renderOnLambda({ cfg, root, comp, props, extra, target, on
   lambda.deleteRender?.({ region: cfg.region, bucketName: outBucket, renderId }).catch(() => {});
   onProgress('Done', 1);
   return { renderId, costs: prog.costs?.displayCost || null };
+}
+
+/**
+ * Renders storyboard stills on Lambda: one Lambda per frame, `parallel` at a time, each image downloaded
+ * into outDir as <prefix><frame>.<format> (frame zero-padded to 5). The media are uploaded once first.
+ * @returns {{ files: string[], cost: number }}
+ */
+export async function renderStillsOnLambda({ cfg, root, comp, props, frames, outDir, prefix = 'frame_', format = 'jpeg', scale = 1, jpegQuality = 85, parallel = 40, onProgress = () => {} }) {
+  const { lambda, bucket, __mediaUrls } = await stageMedia({ cfg, root, props, onProgress: (st, f) => onProgress(st, f) });
+  fs.mkdirSync(outDir, { recursive: true });
+  const ext = format === 'png' ? 'png' : 'jpg';
+  const files = [];
+  let cost = 0, done = 0;
+  const queue = [...new Set(frames)].sort((a, b) => a - b);
+  const count = queue.length;
+  const one = async (frame) => {
+    let r = null, last = null;
+    for (let attempt = 0; attempt < 3 && !r; attempt++) {
+      try {
+        r = await lambda.renderStillOnLambda({
+          region: cfg.region, functionName: cfg.functionName, serveUrl: cfg.serveUrl, composition: comp,
+          inputProps: { ...props, __mediaUrls }, imageFormat: format, frame, scale, privacy: 'private',
+          forceBucketName: bucket, maxRetries: 1, downloadBehavior: null,
+          ...(format === 'jpeg' ? { jpegQuality } : {}),
+          ...(process.env.REMOTION_LICENSE_KEY ? { licenseKey: process.env.REMOTION_LICENSE_KEY } : {}),
+        });
+      } catch (e) { last = e; await pause(1500 * (attempt + 1)); }
+    }
+    if (!r) throw new Error(`frame ${frame}: ${String(last?.message || last).slice(0, 200)}`);
+    const link = await lambda.presignUrl({ region: cfg.region, bucketName: r.bucketName, objectKey: r.outKey, expiresInSeconds: 3600 });
+    const res = await fetch(link);
+    if (!res.ok) throw new Error(`frame ${frame}: download failed (HTTP ${res.status})`);
+    const file = path.join(outDir, `${prefix}${String(frame).padStart(5, '0')}.${ext}`);
+    fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+    lambda.deleteRender?.({ region: cfg.region, bucketName: r.bucketName, renderId: r.renderId }).catch(() => {});
+    cost += r.estimatedPrice?.accruedSoFar || 0;
+    files.push(file);
+    done++;
+    onProgress('Rendering stills in the cloud', 0.3 + 0.7 * (done / count));
+  };
+  onProgress('Rendering stills in the cloud', 0.3);
+  const workers = Array.from({ length: Math.min(parallel, queue.length) }, async () => {
+    while (queue.length) await one(queue.shift());
+  });
+  await Promise.all(workers);
+  return { files: files.sort(), cost: Math.round(cost * 1000) / 1000 };
 }

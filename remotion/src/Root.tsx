@@ -6,6 +6,11 @@ import {Testimonial, TestimonialProps} from './Testimonial';
 import {AlumniStory, AlumniProps} from './AlumniStory';
 import {Story, StoryProps} from './Story';
 import {PaperTale, PaperTaleProps} from './PaperTale';
+import {LieBalloon, LieBalloonProps} from './LieBalloon';
+import {Chintu, ChintuProps, chintuDuration} from './Chintu';
+import {Tatayya, TatayyaProps, tatayyaDuration} from './Tatayya';
+import {Bujji, BujjiProps, bujjiDuration} from './Bujji';
+import {PatienceSeed, SeedProps, seedDuration} from './PatienceSeed';
 
 const defaults: EditProps = {
   project: 'demo', format: '16:9', fps: 30, durationInFrames: 300,
@@ -64,6 +69,55 @@ export const Root: React.FC = () => (
     fps={30}
     durationInFrames={315}
     defaultProps={{audio: []} as PaperTaleProps}
+  />
+  <Composition
+    id="Chintu"
+    component={Chintu}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1800}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as ChintuProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(chintuDuration(props) * 30)})}
+  />
+  <Composition
+    id="Tatayya"
+    component={Tatayya}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1780}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as TatayyaProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(tatayyaDuration(props) * 30)})}
+  />
+  <Composition
+    id="Bujji"
+    component={Bujji}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1680}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as BujjiProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(bujjiDuration(props) * 30)})}
+  />
+  <Composition
+    id="PatienceSeed"
+    component={PatienceSeed}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1700}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as SeedProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(seedDuration(props) * 30)})}
+  />
+  <Composition
+    id="LieBalloon"
+    component={LieBalloon}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1797}
+    defaultProps={{audio: []} as LieBalloonProps}
   />
   <Composition
     id="Edit"

@@ -53,6 +53,7 @@ def main():
     ap.add_argument("--mode", choices=["preview", "final", "stills"], default="preview")
     ap.add_argument("--props", default=None, help="default: projects/<name>/work/edit.json")
     ap.add_argument("--comp", default="Edit", help="Remotion composition id (Edit, Promo, Story)")
+    ap.add_argument("--local", action="store_true", help="render on this PC even when cloud rendering (AWS Lambda) is set up")
     a = ap.parse_args()
 
     pd = project_dir(a.project)
@@ -78,6 +79,17 @@ def main():
         return
     scale = "2" if a.mode == "final" else "1"  # base comp is 1080p; 4K final = scale 2
     target = os.path.join(out_dir, f"{a.project}_{a.mode}.mp4")
+    # Cloud first (AWS Lambda, when .env / .env.local has the REMOTION_* settings): the laptop stays free.
+    # Exit 0 = rendered in the cloud; 2 = not set up; 1 = failed. Anything but 0 renders on this PC as before.
+    if not a.local:
+        cli = os.path.join(ROOT, "editor-bridge", "lambda-render-cli.mjs")
+        node = shutil.which("node.exe") or shutil.which("node")
+        rc = subprocess.run([node, cli, a.comp, props, target, f"--scale={scale}", "--crf=18"], cwd=ROOT).returncode
+        if rc == 0:
+            print("wrote", target, "(rendered in the cloud)")
+            return
+        if rc == 1:
+            print("The cloud render failed, so it renders on this PC instead.")
     subprocess.run(base + ["render", "src/index.ts", a.comp, target, f"--props={props}", f"--scale={scale}", "--crf=18"], cwd=rem, check=True)
     print("wrote", target)
     from common import clean_remotion_temp
