@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadRemotionEnv, lambdaConfig, lambdaSupports, renderOnLambda } from './lambda-render.mjs';
+import { loadRemotionEnv, lambdaConfig, computeLocal, lambdaSupports, renderOnLambda } from './lambda-render.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 loadRemotionEnv(ROOT);
@@ -28,7 +28,7 @@ process.exit = (code) => {
 };
 
 if (args[0] === '--check') {
-  if (!cfg) { console.log('Cloud rendering: OFF (no REMOTION_* settings in .env / .env.local)'); process.exit(2); }
+  if (!cfg) { console.log(computeLocal() ? 'Cloud rendering: OFF (Local is switched on in the AI editor)' : 'Cloud rendering: OFF (no REMOTION_* settings in .env / .env.local)'); process.exit(2); }
   console.log(`Cloud rendering: ON (${cfg.region}, ${cfg.functionName})`);
   process.exit(0);
 }
@@ -40,7 +40,7 @@ if (!comp || !propsFile || !out) {
   console.error('Usage: node editor-bridge/lambda-render-cli.mjs <Composition> <props.json> <out.mp4> [--scale=1 --crf=18 ...]');
   process.exit(2);
 }
-if (!cfg) { console.error('Cloud rendering is not set up (no REMOTION_* settings in .env / .env.local).'); process.exit(2); }
+if (!cfg) { console.error(computeLocal() ? 'Lambda is switched off (Local in the AI editor): run this on this PC instead.' : 'Cloud rendering is not set up (no REMOTION_* settings in .env / .env.local).'); process.exit(2); }
 if (!lambdaSupports(extra)) { console.error('Image sequences render on this PC only.'); process.exit(2); }
 
 const props = JSON.parse(fs.readFileSync(propsFile, 'utf8'));

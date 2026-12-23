@@ -42,6 +42,8 @@ export const DEFAULT_SUBS: Sub[] = [
 ];
 
 const W = 1920, H = 1080;
+// flashback: the clouds close at FREEZE s; the story then pauses NAME_PAUSE s for the channel name (everything after moves later)
+export const FREEZE = 3.35, NAME_PAUSE = 0.95;
 const ease = Easing.inOut(Easing.cubic);
 const pop = Easing.out(Easing.back(2.2));
 const ip = (t: number, a: number, b: number, v0: number, v1: number, e = ease) =>
@@ -533,7 +535,9 @@ export const LieBalloon: React.FC<LieBalloonProps> = ({audio, subs = DEFAULT_SUB
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const step = Math.floor(frame / 2);
-  const t = (step * 2) / fps;
+  const tReal = (step * 2) / fps;
+  // the story clock stops while the clouds are closed and the channel name shows (NAME_PAUSE s, see the transition below)
+  const t = tReal < FREEZE ? tReal : tReal < FREEZE + NAME_PAUSE ? FREEZE : tReal - NAME_PAUSE;
   const jit = (id: string, a = 1.4) => {
     const x = (random(`${id}x${step}`) - 0.5) * a, y = (random(`${id}y${step}`) - 0.5) * a, r = (random(`${id}r${step}`) - 0.5) * a * 0.4;
     return `translate(${x.toFixed(2)},${y.toFixed(2)}) rotate(${r.toFixed(2)} 960 540)`;
@@ -741,14 +745,55 @@ export const LieBalloon: React.FC<LieBalloonProps> = ({audio, subs = DEFAULT_SUB
     );
   }
 
-  // ---- 'going back in time' (same as Chintu): paper clouds gather from the edges, cover the frame for 0.5 s
-  // inside the narrator's pause (3.44-3.91 s), then drift away onto the kitchen
-  const HOLD0 = K0 - 0.25, HOLD1 = K0 + 0.25, TR0 = HOLD0 - 0.65, TR1 = HOLD1 + 0.75;
-  const trOn = t >= TR0 && t < TR1;
-  const k = t < HOLD0 ? ip(t, TR0, HOLD0, 0, 1) : t < HOLD1 ? 1 : ip(t, HOLD1, TR1, 1, 0);
+  // ---- 'going back in time' (same as Chintu): paper clouds gather from the edges and close in the narrator's pause,
+  // the channel name forms out of the clouds and stays 1 s, then puffs away with the clouds onto the kitchen.
+  // Real time here (tReal): the story clock is frozen while the clouds are closed.
+  const HOLD0 = FREEZE, HOLD1 = FREEZE + 0.5 + NAME_PAUSE, TR0 = HOLD0 - 0.65, TR1 = HOLD1 + 0.75;
+  const tt = tReal;
+  const trOn = tt >= TR0 && tt < TR1;
+  const k = tt < HOLD0 ? ip(tt, TR0, HOLD0, 0, 1) : tt < HOLD1 ? 1 : ip(tt, HOLD1, TR1, 1, 0);
   const ripple = trOn ? 60 * k : 0;
-  const memoryTint = t >= K0 ? ip(t, HOLD1, HOLD1 + 2.0, 0.22, 0) : 0;
-  const drift = (t - TR0) * 14;
+  const memoryTint = t >= K0 ? ip(tt, HOLD1, HOLD1 + 2.0, 0.22, 0) : 0;
+  const drift = (tt - TR0) * 14;
+  // channel name: forms 0.5 s after the clouds close, holds 0.75 s, then puffs apart as the clouds open
+  const N0 = HOLD0 + 0.05, N1 = N0 + 0.55, N2 = N1 + 0.75, N3 = N2 + 0.45;
+  const nameOn = tt >= N0 && tt < N3;
+  const nIn = ip(tt, N0, N1, 0, 1, Easing.out(Easing.cubic));
+  const nOut = ip(tt, N2, N3, 0, 1, Easing.in(Easing.quad));
+  const nScale = (0.82 + 0.18 * ip(tt, N0, N1, 0, 1, Easing.out(Easing.back(1.8)))) * (1 + 0.12 * nOut);
+  const nBlur = 14 * (1 - nIn) + 12 * nOut;
+  const nOpacity = nIn * (1 - nOut);
+  const bob = Math.sin((tt - N0) * 3) * 6 - 30 * nOut;
+  const wisp = ip(tt, N0, N1 + 0.1, 0, 1, Easing.out(Easing.quad)); // wisps in front of the name slide apart to reveal it
+  const channelName = nameOn ? (
+    <g>
+      <filter id="nameBlur" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation={nBlur.toFixed(2)} /></filter>
+      <g opacity={nOpacity} filter={nBlur > 0.3 ? 'url(#nameBlur)' : undefined}
+        transform={`translate(960,${(560 + bob).toFixed(1)}) scale(${nScale.toFixed(3)}) ${jit('chname', 1.2)}`}>
+        {/* soft cloud-underside shadow, puffy white outline, then the red letters */}
+        <text x={0} y={22} textAnchor="middle" fontFamily={telugu} fontWeight={800} fontSize={170} fill="#9CC6E8" stroke="#9CC6E8" strokeWidth={34} strokeLinejoin="round" opacity={0.55}>చింటూ కథలు</text>
+        <text x={0} y={0} textAnchor="middle" fontFamily={telugu} fontWeight={800} fontSize={170} fill="#FFFFFF" stroke="#FFFFFF" strokeWidth={34} strokeLinejoin="round">చింటూ కథలు</text>
+        <text x={0} y={0} textAnchor="middle" fontFamily={telugu} fontWeight={800} fontSize={170} fill="#E8262F" filter="url(#flat)">చింటూ కథలు</text>
+        {/* little cloud puffs hugging both ends, so the name sits inside the clouds */}
+        <Cloud x={-560} y={70} k={0.75} c="#FFFFFF" />
+        <Cloud x={330} y={80} k={0.7} c="#EAF6FF" />
+      </g>
+      {/* reveal wisps: cover the name, then part left and right */}
+      {wisp < 1 && [[-1, -40, 1.5], [1, 30, 1.6], [-1, 90, 1.3]].map(([dir, dy, sc], i) => (
+        <g key={`w${i}`} opacity={1 - wisp * 0.6}>
+          <Cloud x={960 - 160 * sc + dir * (wisp * 900 - 120)} y={540 + dy} k={sc} c={i % 2 ? '#EAF6FF' : '#FFFFFF'} />
+        </g>
+      ))}
+      {/* twinkles round the name while it holds */}
+      {Array.from({length: 8}).map((_, i) => {
+        const a = (i / 8) * Math.PI * 2 + 0.4, tw = Math.max(0, Math.sin((tt - N0) * 7 + i * 1.7));
+        const x = 960 + Math.cos(a) * 640, y = 540 + Math.sin(a) * 200;
+        const s = 6 + 10 * tw;
+        return <Piece key={`tw${i}`} d={`M${x},${y - s * 2} L${x + s * 0.5},${y - s * 0.5} L${x + s * 2},${y} L${x + s * 0.5},${y + s * 0.5} L${x},${y + s * 2} L${x - s * 0.5},${y + s * 0.5} L${x - s * 2},${y} L${x - s * 0.5},${y - s * 0.5} Z`}
+          fill={['#FFD21F', '#FF7FB0', '#8FD8FF'][i % 3]} flat marker={false} opacity={nOpacity * (0.4 + 0.6 * tw)} />;
+      })}
+    </g>
+  ) : null;
   const CLOUDS: [number, number, number][] = [
     [-0.9, -0.75, 1.5], [0, -0.95, 1.7], [0.9, -0.75, 1.5], [-1, 0, 1.6], [1, 0, 1.6], [-0.9, 0.75, 1.5], [0, 0.95, 1.7], [0.9, 0.75, 1.5],
     [-0.45, -0.4, 1.9], [0.45, -0.4, 1.9], [-0.45, 0.4, 1.9], [0.45, 0.4, 1.9], [0, 0, 2.1],
@@ -780,6 +825,7 @@ export const LieBalloon: React.FC<LieBalloonProps> = ({audio, subs = DEFAULT_SUB
         <g filter={ripple > 1 ? 'url(#dream)' : undefined}>{scene}</g>
         {memoryTint > 0 && <rect width={W} height={H} fill="#FFD9A0" opacity={memoryTint} />}
         {transition}
+        {channelName}
         <rect width={W} height={H} filter="url(#paper)" />
         <rect width={W} height={H} fill="url(#vig)" />
       </svg>

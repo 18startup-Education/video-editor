@@ -8,7 +8,7 @@ import {MoneyBag, Coins, RupeeCoin, Gear, Book, Car, Tree, Snake, Mini, MiniProp
 import {Bus, F1, Wheel, Stopwatch, Chip, Play, Ambulance, Medkit, Heart, Badge, Star, Plaster, Bank, Pie, GoldBar, Jewel, Trend, Palette, Calculator, Crack, Cape, Handshake, Tile} from './wb/InvestorArt';
 import {Ruler, Train, Plane, Cotton, Steel, Couch, Nested, Engine} from './wb/ValidationArt';
 import {Shield, Hourglass, Megaphone, Magnifier, Castle, Copy, Scooter, Times} from './wb/Validation2Art';
-import {Mic, Stage, Door, Deck, VideoCall} from './wb/TestimonialArt';
+import {Mic, Stage, Door, Deck, VideoCall, Hero, Robot, Memory, Chick, Gauge} from './wb/TestimonialArt';
 import {Stick, ProductBox, StickProps, Skateboard, Bicycle} from './wb/StickArt';
 
 const {fontFamily: HAND} = loadHand('normal', {weights: ['400'], subsets: ['latin']});
@@ -51,7 +51,7 @@ export type WBArt =
   | {kind: 'trend'; x: number; y: number; s?: number; at: number; down?: boolean}
   | {kind: 'ruler' | 'train' | 'cotton' | 'steel' | 'couch' | 'engine'; x: number; y: number; s?: number; at: number}
   | {kind: 'plane'; x: number; y: number; s?: number; at: number; jet?: boolean}
-  | {kind: 'mic' | 'stage' | 'door' | 'deck' | 'videocall' | 'shield' | 'hourglass' | 'megaphone' | 'magnifier' | 'castle' | 'copy' | 'scooter' | 'times'; x: number; y: number; s?: number; at: number}
+  | {kind: 'mic' | 'hero' | 'stage' | 'door' | 'deck' | 'videocall' | 'shield' | 'hourglass' | 'megaphone' | 'magnifier' | 'castle' | 'copy' | 'scooter' | 'times' | 'robot' | 'memory' | 'chick' | 'gauge'; x: number; y: number; s?: number; at: number}
   | ({kind: 'stick'} & Omit<StickProps, 't'>)
   | {kind: 'productbox'; x: number; y: number; s?: number; at: number; basic?: boolean}
   | {kind: 'skateboard' | 'bicycle'; x: number; y: number; s?: number; at: number}
@@ -319,10 +319,15 @@ const Art: React.FC<{a: WBArt; t: number}> = ({a, t}) => {
     case 'scooter': return <Scooter {...a} t={t} />;
     case 'times': return <Times {...a} t={t} />;
     case 'mic': return <Mic {...a} t={t} />;
+    case 'robot': return <Robot {...a} t={t} />;
+    case 'memory': return <Memory {...a} t={t} />;
+    case 'chick': return <Chick {...a} t={t} />;
+    case 'gauge': return <Gauge {...a} t={t} />;
     case 'door': return <Door {...a} t={t} />;
     case 'deck': return <Deck {...a} t={t} />;
     case 'videocall': return <VideoCall {...a} t={t} />;
     case 'stage': return <Stage {...a} t={t} />;
+    case 'hero': return <Hero {...a} t={t} />;
     case 'stick': return <Stick {...a} t={t} />;
     case 'productbox': return <ProductBox {...a} t={t} />;
     case 'skateboard': return <Skateboard {...a} t={t} />;

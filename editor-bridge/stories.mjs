@@ -15,7 +15,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createDrive, folderId } from './drive.mjs';
 
 export const FIXED_VOICES = {
   chintu: { name: 'Chintu', nameTe: 'చింటూ', voice: 'NMB - Warm & Expressive Telugu', voiceId: 'X0n7uKqfZgFpR0DVSNg1', fixed: true, role: 'Hero: always learns the lesson' },
@@ -48,7 +49,7 @@ const CAST_RULE = {
 };
 const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
 
-export function createStories({ renderGuard, root, projects, findClaude, cleanEnv, tools, jobs, readRenderProgress, httpError }) {
+export function createStories({ renderGuard, root, projects, findClaude, cleanEnv, tools, jobs, readRenderProgress, httpError, elevenKey, authStatus }) {
   const base = path.join(projects, 'DailyStories');
   const settingsFile = path.join(base, 'settings.json');
   const dirOf = (day) => {
@@ -63,6 +64,87 @@ export function createStories({ renderGuard, root, projects, findClaude, cleanEn
   let writing = null; // day being written
   const batch = []; // [{day, brief}] scripts still to write, one after another (on hold: no video until asked)
   let producing = null; // { day, child }
+  let uploading = null; // { day, pct }
+  const drive = createDrive({ root, httpError, onConnected: () => { for (const d of days()) { const st = read(d); if (st?.drive?.status === 'failed') write(d, { ...st, drive: { ...st.drive, nextAt: 0 } }); } tick(); } });
+
+  // ---------- trying again by itself ----------
+  // Every failed story is tried again until it works. When Claude could not be reached (signed out, usage
+  // limit, no internet) nothing was spent, so it is every 15 minutes, and at once after a sign-in. Any other
+  // failure waits longer each time, then once a day, because making a video uses ElevenLabs credits.
+  const MIN = 60000;
+  const OFFLINE = /(failed to authenticate|invalid (api key|authentication)|not logged in|please run|claude auth login|api error|oauth|credit balance|usage limit|limit reached|you.?ve (hit|reached)|overloaded|connection error|network|getaddrinfo|econn|enotfound|fetch failed)/i;
+  const offline = (error, didWork) => (didWork ? new RegExp(`^${OFFLINE.source}`, 'i') : OFFLINE).test(String(error || '').trim());
+  function failed(s, failedAt, error, didWork = false) {
+    const away = offline(error, didWork);
+    const retries = (s.retries || 0) + (away ? 0 : 1);
+    const wait = away ? 15 * MIN : [30 * MIN, 120 * MIN][retries - 1] ?? 24 * 60 * MIN;
+    return { ...s, status: 'failed', failedAt, error: String(error).slice(0, 600), retries, away, nextRetryAt: Date.now() + wait };
+  }
+  let retrying = false;
+  async function retryFailed() {
+    if (retrying || writing || batch.length) return;
+    const due = days().map((d) => [d, read(d)]).filter(([, x]) => x?.status === 'failed' && !x.userStopped && (x.nextRetryAt || 0) <= Date.now());
+    if (!due.length) return;
+    retrying = true;
+    try {
+      // Signed out: do not even try, look again in 5 minutes (a sign-in on the page wakes it at once).
+      if (authStatus && !(await authStatus()).loggedIn) {
+        for (const [d] of due) { const x = read(d); if (x?.status === 'failed') write(d, { ...x, away: true, nextRetryAt: Date.now() + 5 * MIN }); }
+        return;
+      }
+      for (const [d, x] of due) {
+        if (read(d)?.status !== 'failed') continue;
+        if (x.failedAt === 'video' && Array.isArray(x.lines)) write(d, { ...x, status: 'queued', error: null });
+        else if (!writing && settings().enabled) await generate(d, { force: true }).catch(() => {});
+      }
+    } finally { retrying = false; }
+    if (!producing) startNext();
+  }
+  function signedIn() {
+    for (const d of days()) { const x = read(d); if (x?.status === 'failed' && x.away !== false && !x.userStopped) write(d, { ...x, nextRetryAt: 0 }); }
+    tick();
+  }
+
+  // ---------- Google Drive ----------
+  const driveOf = () => settings().drive || { enabled: false, folder: '' };
+  const inDrive = (s, folder) => s.drive?.status === 'done' && s.drive.folder === folder && s.drive.video === s.video;
+  function uploadNext(only) {
+    const { enabled, folder } = driveOf();
+    if (uploading || !folder || (!enabled && !only) || !drive.connected()) return false;
+    const day = (only ? [only] : days().slice().reverse()).find((d) => {
+      const s = read(d);
+      if (s?.status !== 'ready' || !s.video || inDrive(s, folder) || !fs.existsSync(path.join(projDir(d, s), s.video))) return false;
+      return only || s.drive?.folder !== folder || (s.drive?.nextAt || 0) <= Date.now();
+    });
+    if (!day) return false;
+    const s = read(day);
+    const { video } = s;
+    uploading = { day, pct: 0 };
+    drive.upload(day, path.join(projDir(day, s), video), folder, (pct) => { if (uploading) uploading.pct = pct; })
+      .then(({ link }) => write(day, { ...read(day), drive: { status: 'done', folder, video, link, at: Date.now() } }))
+      .catch((e) => {
+        const tries = (read(day)?.drive?.tries || 0) + 1;
+        write(day, { ...read(day), drive: { status: 'failed', folder, video, error: e.message, tries, nextAt: Date.now() + Math.min(15 * tries, 360) * MIN } });
+      })
+      .finally(() => { uploading = null; if (!only) uploadNext(); });
+    return true;
+  }
+  async function driveAction(b) {
+    if (b.op === 'connect') return drive.connect();
+    if (b.op === 'cancel') return drive.cancel();
+    if (b.op !== 'save') throw httpError(400, 'Unknown Drive action.');
+    const folder = folderId(b.link);
+    if (!folder && (b.enabled || String(b.link || '').trim())) throw httpError(400, 'Paste the link of a Google Drive folder (drive.google.com/drive/folders/…).');
+    if (folder) {
+      if (!drive.connected()) throw httpError(409, 'Connect Google Drive first.');
+      await drive.check(folder);
+    }
+    const next = { ...settings(), drive: { enabled: !!b.enabled, folder } };
+    fs.mkdirSync(base, { recursive: true });
+    fs.writeFileSync(settingsFile, JSON.stringify(next, null, 2));
+    uploadNext();
+    return { drive: next.drive };
+  }
 
   const settings = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) }; } catch { return { ...DEFAULTS }; } };
   const read = (day) => { try { return JSON.parse(fs.readFileSync(fileOf(day), 'utf8')); } catch { return null; } };
@@ -182,12 +264,13 @@ Answer with ONLY one JSON object, no other text:
     if (old && !force && old.status !== 'failed') throw httpError(409, 'There is already a story for that day.');
     if (old && producing?.day === day) throw httpError(409, 'That story\'s video is being made right now.');
     writing = day;
-    const s = write(day, { day, status: 'writing', createdAt: Date.now(), scheduledFor: atTime(day, settings().dueAt), ...(opts.brief ? { brief: opts.brief } : {}), ...(opts.hold ? { hold: true } : {}) });
+    const brief = opts.brief || old?.brief; // trying again keeps what was asked for
+    const s = write(day, { day, status: 'writing', createdAt: Date.now(), scheduledFor: atTime(day, settings().dueAt), ...(brief ? { brief } : {}), ...(opts.hold ?? old?.hold ? { hold: true } : {}), retries: old?.retries || 0 });
     (async () => {
       let feedback = '';
       try {
         for (let tryNo = 1; tryNo <= 3; tryNo++) {
-          const text = await askClaude(scriptPrompt(feedback, opts.brief, day));
+          const text = await askClaude(scriptPrompt(feedback, brief, day));
           const m = text.match(/\{[\s\S]*\}/);
           let story = null;
           try { story = m ? JSON.parse(m[0]) : null; } catch {}
@@ -195,13 +278,13 @@ Answer with ONLY one JSON object, no other text:
           if (feedback) continue;
           story.lines = story.lines.map((l) => ({ who: String(l.who).toLowerCase(), text: String(l.text).trim(), mood: String(l.mood || '').trim() }));
           const characters = castOf({ ...story, day });
-          write(day, { ...s, ...story, characters, estSeconds: estimateSeconds(story.lines), words: story.lines.reduce((n, l) => n + words(l.text), 0), status: missingOf(characters).length ? 'needs_voices' : 'queued', createdAt: Date.now(), error: null });
+          write(day, { ...s, ...story, characters, estSeconds: estimateSeconds(story.lines), words: story.lines.reduce((n, l) => n + words(l.text), 0), status: missingOf(characters).length ? 'needs_voices' : 'queued', createdAt: Date.now(), error: null, retries: 0 });
           tick();
           return;
         }
         throw new Error(`The script kept coming out wrong (${feedback}).`);
       } catch (e) {
-        write(day, { ...s, status: 'failed', failedAt: 'script', error: e.message });
+        write(day, failed(s, 'script', e.message));
       } finally {
         writing = null;
         tick();
@@ -214,10 +297,11 @@ Answer with ONLY one JSON object, no other text:
   // Saves voices in the shared list. Every story still waiting for voices that now has them all is queued.
   function saveVoices(voices) {
     const lib = voiceList();
+    const before = voiceList(); // so a voice moved from one character to another keeps its id
     for (const [k, v] of Object.entries(voices || {})) {
       if (!lib[k] || lib[k].fixed) continue;
       const name = String(v ?? '').trim().slice(0, 120);
-      if (name !== lib[k].voice) lib[k] = { ...lib[k], voice: name, voiceId: '' };
+      if (name !== lib[k].voice) lib[k] = { ...lib[k], voice: name, voiceId: name ? voiceIdFor(name, null, before) : '' };
     }
     saveVoiceList(lib);
     for (const d of days()) {
@@ -226,6 +310,48 @@ Answer with ONLY one JSON object, no other text:
     }
     tick();
     return voicesView();
+  }
+  // The sample clip ElevenLabs keeps for a voice (free: nothing is generated, no credits). The library is
+  // searched by voice id when the character has one, else by name. Kept for 10 minutes: some links carry a timestamp.
+  const previews = new Map();
+  const heard = new Map(); // typed name -> the voice id whose sample was played
+  // The voice id for a name: the character's own, another character's with the same name, or the one played.
+  function voiceIdFor(name, own, lib = voiceList()) {
+    if (own?.voiceId && own.voice === name) return own.voiceId;
+    return Object.values(lib).find((c) => c.voiceId && c.voice === name)?.voiceId || heard.get(name.toLowerCase()) || '';
+  }
+  async function voicePreview(key, typed) {
+    const c = voiceList()[key];
+    if (!c) throw httpError(404, 'Character not found.');
+    const name = String(typed ?? c.voice ?? '').trim().slice(0, 120);
+    if (!name) throw httpError(400, 'Type a voice name first.');
+    const id = voiceIdFor(name, c);
+    const at = id || name.toLowerCase();
+    const kept = previews.get(at);
+    if (kept && Date.now() - kept.at < 600000) return kept.out;
+    const apiKey = elevenKey?.();
+    if (!apiKey) throw httpError(503, 'ELEVENLABS_API_KEY is not set in the editing folder (.env.local).');
+    const plain = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+    const base = name.split(/\s*[-–—]\s+/)[0].trim() || name; // "Gana - Lively Narrator" -> "Gana"
+    const r = await fetch(`https://api.elevenlabs.io/v1/shared-voices?page_size=100&search=${encodeURIComponent(id || base)}`, { headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(15000) })
+      .catch(() => { throw httpError(502, 'ElevenLabs did not answer. Check the internet connection and try again.'); });
+    if (!r.ok) throw httpError(502, `ElevenLabs answered ${r.status}.`);
+    const found = ((await r.json()).voices || []).filter((v) => v.preview_url);
+    let v = id ? found.find((x) => x.voice_id === id) : found.find((x) => plain(x.name) === plain(name));
+    if (!v && !id) {
+      // A short or older name ("Anusha" for "Anusha - Friendly"): the voice with that first name, Telugu ones
+      // first. When several fit, ask for the full name rather than play the wrong person.
+      const same = found.filter((x) => plain(String(x.name).split(/\s*[-–—]\s+/)[0]) === plain(base));
+      const te = same.filter((x) => x.language === 'te');
+      const fit = te.length ? te : same;
+      if (fit.length > 1) throw httpError(404, `ElevenLabs has ${fit.length} voices called "${base}". Type the full name, e.g. ${fit.slice(0, 3).map((x) => `"${x.name.trim()}"`).join(', ')}.`);
+      v = fit[0];
+    }
+    if (!v) throw httpError(404, `No sample for "${name}" on ElevenLabs. Check the voice name.`);
+    const out = { url: v.preview_url, name: v.name };
+    previews.set(at, { at: Date.now(), out });
+    heard.set(name.toLowerCase(), v.voice_id);
+    return out;
   }
   function voicesView() {
     const used = {};
@@ -251,6 +377,12 @@ The script and the voices are FINAL and the user has already approved this autom
 Story: ${s.titleEn || s.title}. Moral: ${s.moralEn || s.moral}.
 Finish with a short summary of what you made.`;
 
+  // An earlier try left voice lines behind: use them, so trying again does not pay for them twice.
+  const again = (dir) => {
+    let n = 0;
+    try { n = fs.readdirSync(path.join(dir, 'work'), { recursive: true }).filter((f) => /\.(wav|mp3)$/i.test(f)).length; } catch {}
+    return n ? `\n\nAN EARLIER TRY STOPPED PART WAY. ${n} sound files are already in this project's work folder. Continue from what is there: check those files and reuse every good voice line, music and sound; generate with ElevenLabs only the lines that are missing.` : '';
+  };
   function produce(day) {
     const s0 = read(day);
     if (!s0) return;
@@ -260,14 +392,14 @@ Finish with a short summary of what you made.`;
     if (jobs.has(id)) return; // someone is using this project in the Video Editor
     const logFile = path.join(dir, 'work', 'daily_job.log');
     const log = (t) => { try { fs.appendFileSync(logFile, `[${new Date().toLocaleTimeString()}] ${t}\n`); } catch {} };
-    const args = ['-p', producePrompt(day, s), '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', ...tools, ...(renderGuard ? ['--settings', renderGuard] : [])];
+    const args = ['-p', producePrompt(day, s) + again(dir), '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', ...tools, ...(renderGuard ? ['--settings', renderGuard] : [])];
     const child = spawn(findClaude(), args, { cwd: root, env: cleanEnv(), windowsHide: true });
     const me = { id, child, stopped: false, kind: 'daily-story' };
     jobs.set(id, me);
     producing = { day, child };
-    write(day, { ...s, status: 'producing', startedAt: Date.now(), error: null, activity: 'Starting' });
+    write(day, { ...s, status: 'producing', startedAt: Date.now(), error: null, userStopped: false, activity: 'Starting' });
     log('Started making the video.');
-    let buf = '', last = '';
+    let buf = '', last = '', didWork = false;
     const note = (t) => { const cur = read(day); if (cur) write(day, { ...cur, activity: t.slice(0, 200) }); };
     child.stdout.on('data', (c) => {
       buf += c.toString('utf8');
@@ -278,7 +410,7 @@ Finish with a short summary of what you made.`;
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.type === 'assistant' && !m.parent_tool_use_id) for (const b of m.message?.content || []) {
           if (b.type === 'text' && b.text.trim()) { last = b.text.trim(); log(last); note(last.split('\n')[0]); }
-          else if (b.type === 'tool_use') log(`tool: ${b.name}`);
+          else if (b.type === 'tool_use') { didWork = true; log(`tool: ${b.name}`); }
         }
       }
     });
@@ -292,22 +424,45 @@ Finish with a short summary of what you made.`;
       if (fs.existsSync(video) && fs.statSync(video).mtimeMs > (cur.startedAt || 0)) {
         let seconds = null;
         try { seconds = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'daily_result.json'), 'utf8')).seconds ?? null; } catch {}
-        write(day, { ...cur, status: 'ready', finishedAt: Date.now(), video: 'out/final.mp4', seconds, activity: 'Done', summary: last.slice(0, 1500) });
-        poster(dir);
+        write(day, { ...cur, status: 'ready', finishedAt: Date.now(), video: 'out/final.mp4', seconds, retries: 0, activity: 'Done', summary: last.slice(0, 1500) });
+        poster(dir, 'out/final.mp4');
         log('Video ready.');
       } else {
         const why = me.stopped ? 'Stopped.' : (last || err.trim().split('\n').pop() || `The video job stopped (exit ${code}).`);
-        write(day, { ...cur, status: 'failed', failedAt: 'video', error: why.slice(0, 600) });
+        write(day, { ...failed(cur, 'video', why, didWork), ...(me.stopped ? { userStopped: true, nextRetryAt: null } : {}) });
         log(`Failed: ${why}`);
       }
       tick();
     });
   }
 
-  function poster(dir) {
+  function poster(dir, video) {
     try {
-      spawn('ffmpeg', ['-y', '-ss', '6', '-i', path.join(dir, 'out', 'final.mp4'), '-frames:v', '1', '-vf', 'scale=640:-2', path.join(dir, 'out', 'poster.jpg')], { windowsHide: true, stdio: 'ignore' });
+      spawn('ffmpeg', ['-y', '-ss', '6', '-i', path.join(dir, video), '-frames:v', '1', '-vf', 'scale=640:-2', path.join(dir, 'out', 'poster.jpg')], { windowsHide: true, stdio: 'ignore' });
     } catch {}
+  }
+
+  // A video made outside the button (the AI editor or a chat) never went through produce(), so look for it:
+  // the newest finished .mp4 in out/ makes the story ready. Drafts, previews and small copies don't count,
+  // nor does a file still being written or a project someone is working on right now.
+  const NOT_FINAL = /1st draft|\bdraft\b|preview|\(small\)|storyboard|^sfx/i;
+  function adoptFinished(day) {
+    const s = read(day);
+    if (!s || !['needs_voices', 'in_progress'].includes(s.status) || !Array.isArray(s.lines)) return;
+    if (jobs.has(s.projectId || idOf(day))) return;
+    const dir = projDir(day, s);
+    let files = [];
+    try { files = fs.readdirSync(path.join(dir, 'out')); } catch { return; }
+    const best = files.filter((f) => /\.mp4$/i.test(f) && !NOT_FINAL.test(f))
+      .map((f) => ({ f, st: fs.statSync(path.join(dir, 'out', f)) }))
+      .filter((x) => x.st.size > 1e6 && Date.now() - x.st.mtimeMs > 120000)
+      .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0];
+    if (!best) return;
+    const video = `out/${best.f}`;
+    let seconds = null;
+    try { seconds = Math.round(Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path.join(dir, video)], { windowsHide: true, timeout: 10000 })) * 10) / 10 || null; } catch {}
+    write(day, { ...s, status: 'ready', hold: false, video, seconds, finishedAt: Math.round(best.st.mtimeMs), error: null, activity: 'Done' });
+    if (!fs.existsSync(path.join(dir, 'out', 'poster.jpg'))) poster(dir, video);
   }
 
   // ---------- the clock ----------
@@ -316,19 +471,24 @@ Finish with a short summary of what you made.`;
     const today = dayKey();
     if (!writing && batch.length) { const b = batch.shift(); generate(b.day, { brief: b.brief, hold: true, force: read(b.day)?.status === 'failed' }).catch(() => {}); }
     if (st.enabled && !writing && Date.now() >= atTime(today, st.scriptAt) && !read(today)) generate(today).catch(() => {});
+    for (const d of days()) { try { adoptFinished(d); } catch {} }
     // A story whose every character has a voice in the shared list goes straight to the video.
     for (const d of days()) { const st = read(d); if (st?.status === 'needs_voices' && !st.hold && !missingOf(st.characters).length) write(d, { ...st, status: 'queued' }); }
-    if (!producing) {
-      const next = days().slice().reverse().find((d) => read(d)?.status === 'queued');
-      if (next) produce(next);
-    }
+    startNext();
+    retryFailed().catch(() => {});
+    uploadNext();
+  }
+  function startNext() {
+    if (producing) return;
+    const next = days().slice().reverse().find((d) => read(d)?.status === 'queued');
+    if (next) produce(next);
   }
   function start() {
     // A job that was running when the bridge stopped is gone: say so, and let the user try again.
     for (const d of days()) {
       const s = read(d);
-      if (s?.status === 'producing') write(d, { ...s, status: 'failed', failedAt: 'video', error: 'The editor was closed while the video was being made.' });
-      if (s?.status === 'writing') write(d, { ...s, status: 'failed', failedAt: 'script', error: 'The editor was closed while the script was being written.' });
+      if (s?.status === 'producing') write(d, { ...s, status: 'failed', failedAt: 'video', error: 'The editor was closed while the video was being made.', nextRetryAt: 0 });
+      if (s?.status === 'writing') write(d, { ...s, status: 'failed', failedAt: 'script', error: 'The editor was closed while the script was being written.', nextRetryAt: 0 });
     }
     setTimeout(tick, 5000);
     setInterval(tick, 60000);
@@ -343,16 +503,16 @@ Finish with a short summary of what you made.`;
     const render = s.status === 'producing' ? readRenderProgress(dir, s.startedAt || 0) : null;
     let size = null;
     if (s.video && has(s.video)) size = fs.statSync(path.join(dir, s.video)).size;
-    return { ...s, characters: withVoices(s.characters), missing: missingOf(s.characters), id: s.projectId || idOf(day), dir, poster: has('out/poster.jpg') ? 'out/poster.jpg' : null, videoSize: size, render };
+    return { ...s, characters: withVoices(s.characters), missing: missingOf(s.characters), id: s.projectId || idOf(day), dir, poster: has('out/poster.jpg') ? 'out/poster.jpg' : null, videoSize: size, render, inDrive: inDrive(s, driveOf().folder), uploading: uploading?.day === day ? uploading.pct : null };
   }
-  const list = () => ({ settings: settings(), today: dayKey(), writing, batch: batch.map((x) => x.day), producing: producing?.day || null, stories: days().map(view).filter(Boolean), voices: voicesView() });
+  const list = () => ({ settings: settings(), today: dayKey(), writing, batch: batch.map((x) => x.day), producing: producing?.day || null, stories: days().map(view).filter(Boolean), voices: voicesView(), driveStatus: drive.status() });
 
   function retry(day) {
     const s = read(day);
     if (!s) throw httpError(404, 'Story not found.');
     if (s.status !== 'failed') throw httpError(409, 'Only a failed story can be tried again.');
     if (s.failedAt === 'script' || !Array.isArray(s.lines)) return generate(day, { force: true });
-    write(day, { ...s, status: 'queued', error: null });
+    write(day, { ...s, status: 'queued', error: null, userStopped: false });
     tick();
     return read(day);
   }
@@ -380,13 +540,13 @@ Finish with a short summary of what you made.`;
   function saveSettings(b) {
     const cur = settings();
     const ok = (t) => /^\d{2}:\d{2}$/.test(String(t));
-    const next = { enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, scriptAt: ok(b.scriptAt) ? b.scriptAt : cur.scriptAt, dueAt: ok(b.dueAt) ? b.dueAt : cur.dueAt };
+    const next = { ...cur, enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, scriptAt: ok(b.scriptAt) ? b.scriptAt : cur.scriptAt, dueAt: ok(b.dueAt) ? b.dueAt : cur.dueAt };
     fs.mkdirSync(base, { recursive: true });
     fs.writeFileSync(settingsFile, JSON.stringify(next, null, 2));
     return next;
   }
 
-  // GET /api/stories · POST /api/stories/<generate|voices|retry|stop|calendar|open|settings> {day, …}
+  // GET /api/stories · POST /api/stories/<generate|voices|preview|retry|stop|calendar|open|settings|drive|upload> {day, …}
   async function route(req, parts, body) {
     const action = parts[2] || '';
     if (!action && req.method === 'GET') return list();
@@ -395,6 +555,7 @@ Finish with a short summary of what you made.`;
     const day = String(b.day || dayKey());
     if (action === 'generate') return { story: await generate(day, { force: !!b.force }) };
     if (action === 'voices') return { voices: saveVoices(b.voices || {}) };
+    if (action === 'preview') return voicePreview(String(b.key || ''), b.voice);
     if (action === 'retry') return { story: await retry(day) };
     if (action === 'batch') {
       // {items: [{day, brief}]}: write several scripts in a row, each on hold.
@@ -414,9 +575,15 @@ Finish with a short summary of what you made.`;
     if (action === 'start') { const st = read(day); if (!st) throw httpError(404, 'Story not found.'); write(day, { ...st, hold: false }); tick(); return { story: read(day) }; }
     if (action === 'calendar') return { story: setCalendar(day, b.entryId) };
     if (action === 'open') return openVideo(day);
+    if (action === 'drive') return driveAction(b);
+    if (action === 'upload') {
+      if (!driveOf().folder || !drive.connected()) throw httpError(409, 'Set up Google Drive first.');
+      if (uploading) throw httpError(409, 'Another video is uploading. This one follows when it is done.');
+      return { started: uploadNext(day) };
+    }
     if (action === 'settings') return { settings: saveSettings(b) };
     throw httpError(404, 'Not found.');
   }
 
-  return { start, route, list, slug };
+  return { start, route, list, slug, signedIn };
 }

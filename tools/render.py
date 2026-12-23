@@ -81,7 +81,8 @@ def main():
     target = os.path.join(out_dir, f"{a.project}_{a.mode}.mp4")
     # Cloud first (AWS Lambda, when .env / .env.local has the REMOTION_* settings): the laptop stays free.
     # Exit 0 = rendered in the cloud; 2 = not set up; 1 = failed. Anything but 0 renders on this PC as before.
-    if not a.local:
+    # Local switched on in the AI editor (.compute-local): render on this PC, no cloud.
+    if not a.local and not os.path.exists(os.path.join(ROOT, ".compute-local")):
         cli = os.path.join(ROOT, "editor-bridge", "lambda-render-cli.mjs")
         node = shutil.which("node.exe") or shutil.which("node")
         rc = subprocess.run([node, cli, a.comp, props, target, f"--scale={scale}", "--crf=18"], cwd=ROOT).returncode

@@ -10,6 +10,7 @@ Learned making **అబద్ధాల బెలూన్** (59.9 s, `projects/T
 **Reference compositions** (1920x1080, 30 fps):
 - `remotion/src/LieBalloon.tsx`
 - `remotion/src/Chintu.tsx`: props-driven; every action is timed from the voice lines.
+- `remotion/src/Bujji.tsx`: same, plus the approved puppy (`Puppy`), a stone pile, a kite, a lamp post and a night lane.
 
 Copy one as the starting point for a new episode. Don't rebuild the look from scratch.
 
@@ -111,6 +112,12 @@ The user asked for it when the narrator rewinds the story; a hard cut felt abrup
 - **Rising past a roof:** fast, linear rise, so no frame looks like he's standing on the roof.
 - **Hug at the end:** the parent's hand on his head, with her drawn in front.
 - **Turning away:** draw the back of the head (`back` prop: hair fill, no face). Don't just flip the puppet.
+- **Animals in side view (dogs, puppies, any floppy-eared animal): ears never cover the eye or the muzzle.** In బుజ్జి చేసిన సాయం the near ear was drawn on top of the face and the user said it "is not looking natural". The approved puppy is `Puppy` in `remotion/src/Bujji.tsx`; reuse it for any dog. How it's drawn:
+  - Both ears hang from the **back** of the skull, behind the eye. Only the tip of the far ear peeks out above the head, drawn before the head. The near ear is drawn after the head, but sits at the back of the skull, clear of the eye.
+  - The skull is round with a **long muzzle** sticking out forward. The nose is at the tip of the muzzle and the mouth is under it. The eye sits between the skull and the muzzle, with a small brow line.
+  - A neck piece joins the head to the body.
+  - When the animal is scared, the ears rotate **backwards** (flat along the head), never forwards over the face. Show the fear with a frown and a drooping brow instead.
+  - Check a close-up crop of the face in the storyboard before sending it.
 - Add storyboard key frames for fast beats (a fall, the button tap).
 
 ## 6. Music and sound
@@ -128,10 +135,10 @@ The user asked for it when the narrator rewinds the story; a hard cut felt abrup
 
 ## 7. Render, master, check
 
-**Every MP4 render (preview and final) goes to AWS Lambda, not the laptop.**
-- A hook blocks local `npx remotion render`.
+**Every MP4 render (preview and final) and every storyboard still goes to AWS Lambda, not the laptop.**
+- A hook blocks local `npx remotion render` and `npx remotion still`.
 - Local renders also kept dying halfway when the session ended. The cloud render of a 58 s story took about 2 minutes and cost about $0.10.
-- Only storyboard stills render locally.
+- Storyboard stills: one Lambda per frame, about 30 s and under $0.01 for a whole 2 s storyboard (30 frames). Locally they took minutes at full CPU.
 
 ```
 node editor-bridge/lambda-render-cli.mjs --check                 # exit 0 = cloud rendering on
@@ -139,16 +146,15 @@ node editor-bridge/lambda-render-cli.mjs --check                 # exit 0 = clou
 cd remotion && npm run lambda:site && cd ..
 node editor-bridge/lambda-render-cli.mjs <Comp> <props.json> <out.mp4> --crf=18 2>&1 | tee <EP>/work/render.log
 #    preview: add --scale=0.5     final: --crf=14 --x264-preset=slow --jpeg-quality=100
-# Storyboard stills (local):
-cd remotion && npx remotion bundle src/index.ts --out-dir=<EP>/work_bundle
-npx remotion still <bundle> <Comp> out.png --frame=N --props=<props.json>
+# Storyboard stills (cloud): frames 2, 62, 122 ... plus key frames, written as <outDir>/frame_NNNNN.jpg
+node editor-bridge/lambda-still-cli.mjs <Comp> <props.json> <EP>/work/sb --every=60 --offset=2 --duration=<frames> --frames=<key,frames> --scale=0.5 2>&1 | tee <EP>/work/stills.log
 ```
 - **If the cloud render fails:**
-  - Exit 1 (cloud failed): tell the user the error, then render locally with `--concurrency=4 --timeout=120000`. Concurrency 6 crashed the browser.
+  - Exit 1 (cloud failed): tell the user the error, then render locally with `--concurrency=4 --timeout=120000`. Concurrency 6 crashed the browser. For stills the fallback is `npx remotion still <Comp> out.png --frame=N --props=<props.json>`, 4 in parallel.
   - Exit 2 (cloud not set up): tell the user before rendering locally.
   - Never fall back silently.
 - In the composition, import `staticFile` from `./media`, not `remotion`.
-- **Storyboard:** frames `i*60+2` plus key moments, rendered 4 in parallel. Count the files afterwards. Sheet: `scale=480:-1, drawtext, tile=4x8`, with a copied `fontfile=f.ttf`.
+- **Storyboard:** frames `i*60+2` plus key moments (`--every=60 --offset=2 --frames=...`). `--duration` is the composition's length in frames. Count the files afterwards. Sheet: `scale=480:-1, drawtext, tile=4x8`, with a copied `fontfile=f.ttf`.
 - **Render to a new file name**, then replace the draft. Check the frame count with `ffprobe -count_packets`.
 - **QA every render:** frames and duration, mpdecimate (about half unique), volumedetect (no clipping), ebur128 (about -16 to -17 LUFS) and silencedetect (only planned gaps). You can't hear the audio, so ask the user to listen for bracket tags read aloud and rushed lines.
 - **Content Studio projects:** the timeline's volumes and fades are the user's choices. Export them as set, with no extra mastering pass. The `loudnorm` master below is only for the stand-alone TeluguStories flow.

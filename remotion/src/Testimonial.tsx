@@ -24,14 +24,18 @@ export type Frame = {s: number; cx: number; cy: number}; // scale + source point
 export type TShot = {start: number; end: number; kind: string; full?: Frame; split?: Frame; pan?: number; fx?: Fx}; // fx: the Edit tab's look for this shot // pan = seconds of horizontal slide (with motion blur) from the previous shot; omitted = jump cut
 export type TPanel = {start: number; end: number; inDur?: number; outDur?: number; scene: WhiteboardProps; top?: number; dx?: number; full?: boolean; scale?: number}; // full = whiteboard covers the whole frame (speaker hidden, voice continues); scale = canvas scale for this panel // top/dx: per-panel placement (centre the drawn content)
 export type TCaption = {start: number; end: number; text: string};
+// Drawing in a white circle over the speaker (no whiteboard panel): circle centre x/y and radius r in frame px; the
+// scene's 1440 x 960 canvas is scaled by `scale` and its point (cx, cy) sits at the circle centre. Pops in over popIn s.
+export type TCircle = {start: number; end: number; x: number; y: number; r: number; scale?: number; cx?: number; cy?: number; popIn?: number; popOut?: number; scene: WhiteboardProps; img?: string}; // img: the user's picture filling the circle instead of the drawing // popOut: seconds it shrinks away at the end (0 = hard off)
 export type TBroll = {start: number; end: number; src: string; fadeIn?: number; fadeOut?: number; trimBefore?: number; kind?: 'video' | 'photo'}; // trimBefore: seconds into the file // full-frame, muted; fades in frames (0 = hard cut)
 export type TestimonialProps = {
   fps: number; durationInFrames: number; src: string; srcW: number; srcH: number;
   srcParts?: SrcPart[] | null; // the parts of the source that play (Video Editor cuts); none = all of it
   framings: Record<string, {full: Frame; split: Frame}>;
-  shots: TShot[]; panels: TPanel[]; captions: TCaption[]; brolls?: TBroll[];
+  shots: TShot[]; panels: TPanel[]; captions: TCaption[]; brolls?: TBroll[]; circles?: TCircle[];
   music?: {src: string; volume?: number; fadeIn?: number; fadeOut?: number; afxFile?: string | null}; // fades in seconds
   grade?: Grade; // the Color tab's grade on the speakers' video
+  gradeParts?: {start: number; end: number; grade: Grade}[]; // a different grade on part of the output timeline (e.g. one clip graded in the Video Editor); outside them `grade` applies
   voiceVolume?: number; voiceFadeIn?: number; voiceFadeOut?: number;
   voiceAfxFile?: string | null; // the source's sound with the voice effects baked in by the bridge
   elements?: El[]; // text, shapes, images, emoji, backgrounds added in the Video Editor
@@ -112,20 +116,21 @@ export const Testimonial: React.FC<TestimonialProps> = (p) => {
   const top = seam * k;
   const bs = p.boardScale ?? 0.75;
   const cap = p.captions.find((c) => t >= c.start && t < c.end);
+  const gr = p.gradeParts?.find((g) => t >= g.start && t < g.end)?.grade ?? p.grade;
   return (
     <AbsoluteFill style={{background: '#FFFFFF'}}>
       {/* video window: whole frame, shrinking to the bottom half while a panel is in */}
       <div style={{position: 'absolute', left: 0, top, width: W, height: H - top, overflow: 'hidden'}}>
         <svg width="0" height="0" style={{position: 'absolute'}}><filter id="tm-mblur" x="-5%" y="0%" width="110%" height="100%"><feGaussianBlur stdDeviation={`${blurX.toFixed(2)} 0`} /></filter></svg>
-        <GradeDefs gr={p.grade} id="tm-grade" />
+        <GradeDefs gr={gr} id="tm-grade" />
         <FxWrap f={shot?.fx ? {...shot.fx, keys: null} : undefined}>
         <SrcChain parts={p.srcParts} fps={fps}>{(pt) => (
         <OffthreadVideo src={staticFile(pt.src ?? p.src)} trimBefore={pt.trimBefore} volume={(f) => (p.voiceVolume ?? 1) * fadeGain((f + pt.offset) / p.fps, p.durationInFrames / p.fps, p.voiceFadeIn, p.voiceFadeOut)} muted={!!p.voiceAfxFile && !pt.src} useWebAudioApi={(p.voiceVolume ?? 1) > 1} allowAmplificationDuringRender
-          style={pt.src ? {position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', objectFit: 'cover', filter: gradeCss(p.grade, 'tm-grade') || undefined} : {position: 'absolute', maxWidth: 'none', width: p.srcW * s, height: p.srcH * s,
-          left: W / 2 - cx * s, top: Y0 - top - cy * s, filter: [blurX > 0.3 ? 'url(#tm-mblur)' : '', gradeCss(p.grade, 'tm-grade') ?? ''].filter(Boolean).join(' ') || undefined}} />
+          style={pt.src ? {position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', objectFit: 'cover', filter: gradeCss(gr, 'tm-grade') || undefined} : {position: 'absolute', maxWidth: 'none', width: p.srcW * s, height: p.srcH * s,
+          left: W / 2 - cx * s, top: Y0 - top - cy * s, filter: [blurX > 0.3 ? 'url(#tm-mblur)' : '', gradeCss(gr, 'tm-grade') ?? ''].filter(Boolean).join(' ') || undefined}} />
         )}</SrcChain>
         </FxWrap>
-        <Vignette gr={p.grade} />
+        <Vignette gr={gr} />
       </div>
       {/* panel slides down from the top */}
       {p.panels.map((x, i) => {
@@ -155,6 +160,23 @@ export const Testimonial: React.FC<TestimonialProps> = (p) => {
               ? <Img src={staticFile(b.src)} style={{width: W, height: H, objectFit: 'cover'}} />
               : <OffthreadVideo src={staticFile(b.src)} muted trimBefore={Math.round((b.trimBefore ?? 0) * fps)} style={{width: W, height: H, objectFit: 'cover'}} />}</AbsoluteFill>
           </Sequence>
+        );
+      })}
+      {(p.circles ?? []).map((c, i) => {
+        if (t < c.start || t >= c.end) return null;
+        const pop = c.popIn ?? 0.25, u = pop > 0 ? clamp01((t - c.start) / pop) : 1;
+        const po = c.popOut ?? 0, v = po > 0 ? clamp01((c.end - t) / po) : 1;
+        const sc = (0.6 + 0.4 * EASE(u)) * (po > 0 ? 0.6 + 0.4 * EASE(v) : 1), cs = c.scale ?? 1;
+        return (
+          <div key={'c' + i} style={{position: 'absolute', left: c.x - c.r, top: c.y - c.r, width: 2 * c.r, height: 2 * c.r, borderRadius: '50%', overflow: 'hidden',
+            background: '#FFFFFF', border: '8px solid #171717', boxSizing: 'border-box', boxShadow: '0 10px 30px rgba(0,0,0,0.25)', transform: `scale(${sc.toFixed(3)})`, opacity: Math.min(1, u * 3, po > 0 ? v * 2 : 1)}}>
+            {c.img ? <Img src={staticFile(c.img)} style={{position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'}} /> :
+            <div style={{position: 'absolute', left: c.r - (c.cx ?? 720) * cs, top: c.r - (c.cy ?? 480) * cs, width: 1440, height: 960, transform: `scale(${cs})`, transformOrigin: 'top left'}}>
+              <Sequence from={Math.round(c.start * fps)} durationInFrames={Math.max(1, Math.round((c.end - c.start) * fps))} layout="none">
+                <Whiteboard x={{...c.scene, start: c.start, end: c.end, noPip: true, fadeIn: 0, fadeOut: 0}} dur={Math.round((c.end - c.start) * fps)} />
+              </Sequence>
+            </div>}
+          </div>
         );
       })}
       {p.logo && t >= (p.logo.start ?? 0) && t < (p.logo.end ?? Infinity) && <div style={{position: 'absolute', right: p.logo.right, top: p.logo.top, opacity: p.logo.opacity ?? 1}}>

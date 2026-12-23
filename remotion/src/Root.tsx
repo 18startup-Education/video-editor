@@ -6,11 +6,21 @@ import {Testimonial, TestimonialProps} from './Testimonial';
 import {AlumniStory, AlumniProps} from './AlumniStory';
 import {Story, StoryProps} from './Story';
 import {PaperTale, PaperTaleProps} from './PaperTale';
-import {LieBalloon, LieBalloonProps} from './LieBalloon';
+import {LieBalloon, LieBalloonProps, NAME_PAUSE as LB_PAUSE} from './LieBalloon';
 import {Chintu, ChintuProps, chintuDuration} from './Chintu';
+import {ChintuAvatar} from './ChintuAvatar';
 import {Tatayya, TatayyaProps, tatayyaDuration} from './Tatayya';
 import {Bujji, BujjiProps, bujjiDuration} from './Bujji';
 import {PatienceSeed, SeedProps, seedDuration} from './PatienceSeed';
+import {TrashMountain, TrashProps, trashDuration} from './TrashMountain';
+import {CopyCloud, CopyCloudProps, copyCloudDuration} from './CopyCloud';
+import {GreedyGrab, GreedyGrabProps, greedyGrabDuration} from './GreedyGrab';
+import {CoinShadow, CoinShadowProps, coinShadowDuration} from './CoinShadow';
+import {SlowTabelu, SlowTabeluProps, slowTabeluDuration} from './SlowTabelu';
+import {DoLater, doLaterDuration, type DoLaterProps} from './DoLater';
+import {AngryCloudFilm, AngryCloudProps, angryCloudDuration} from './AngryCloud';
+import {Guide, GuideProps} from './Guide';
+import {CutSource, CutSourceProps, cutFrames} from './CutSource';
 
 const defaults: EditProps = {
   project: 'demo', format: '16:9', fps: 30, durationInFrames: 300,
@@ -21,6 +31,19 @@ const defaults: EditProps = {
 // Composition "Edit" is driven by projects/<name>/work/edit.json (passed with --props).
 export const Root: React.FC = () => (
   <>
+  <Composition
+    id="CutSource"
+    component={CutSource}
+    width={1080}
+    height={1920}
+    fps={30}
+    durationInFrames={30}
+    defaultProps={{src: '', fps: 30, width: 1080, height: 1920, segments: []} as CutSourceProps}
+    calculateMetadata={async ({props}) => ({
+      fps: props.fps, width: props.width, height: props.height,
+      durationInFrames: Math.max(1, cutFrames(props).reduce((n, c) => n + c.d, 0)),
+    })}
+  />
   <Composition
     id="AlumniStory"
     component={AlumniStory}
@@ -49,6 +72,16 @@ export const Root: React.FC = () => (
     fps={25}
     durationInFrames={7752}
     defaultProps={{fps: 25, durationInFrames: 7752, src: '', audio: '', logo: '', scenes: [], captions: []} as PromoProps}
+    calculateMetadata={async ({props}) => ({fps: props.fps, durationInFrames: props.durationInFrames})}
+  />
+  <Composition
+    id="Guide"
+    component={Guide}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={300}
+    defaultProps={{fps: 30, durationInFrames: 300, audio: '', logo: '', scenes: [], captions: []} as GuideProps}
     calculateMetadata={async ({props}) => ({fps: props.fps, durationInFrames: props.durationInFrames})}
   />
   <Composition
@@ -111,12 +144,82 @@ export const Root: React.FC = () => (
     calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(seedDuration(props) * 30)})}
   />
   <Composition
+    id="TrashMountain"
+    component={TrashMountain}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as TrashProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(trashDuration(props) * 30)})}
+  />
+  <Composition
+    id="CopyCloud"
+    component={CopyCloud}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as CopyCloudProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(copyCloudDuration(props) * 30)})}
+  />
+  <Composition
+    id="GreedyGrab"
+    component={GreedyGrab}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as GreedyGrabProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(greedyGrabDuration(props) * 30)})}
+  />
+  <Composition
+    id="CoinShadow"
+    component={CoinShadow}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as CoinShadowProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(coinShadowDuration(props) * 30)})}
+  />
+  <Composition
+    id="SlowTabelu"
+    component={SlowTabelu}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as SlowTabeluProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(slowTabeluDuration(props) * 30)})}
+  />
+  <Composition
+    id="AngryCloud"
+    component={AngryCloudFilm}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as AngryCloudProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(angryCloudDuration(props) * 30)})}
+  />
+  <Composition
+    id="DoLater"
+    component={DoLater}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={1770}
+    defaultProps={{lines: [{who: 'nar', text: '', dur: 2}], audio: []} as DoLaterProps}
+    calculateMetadata={async ({props}) => ({durationInFrames: Math.ceil(doLaterDuration(props) * 30)})}
+  />
+  <Composition
     id="LieBalloon"
     component={LieBalloon}
     width={1920}
     height={1080}
     fps={30}
-    durationInFrames={1797}
+    durationInFrames={1797 + Math.round(LB_PAUSE * 30)}
     defaultProps={{audio: []} as LieBalloonProps}
   />
   <Composition
@@ -137,5 +240,7 @@ export const Root: React.FC = () => (
       };
     }}
   />
+  {/* Instagram profile picture: Chintu laughing (one frame, 1080x1080) */}
+  <Composition id="ChintuAvatar" component={ChintuAvatar} width={1080} height={1080} fps={30} durationInFrames={1} />
   </>
 );

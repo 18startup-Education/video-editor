@@ -5,6 +5,7 @@ import React from 'react';
 import {AbsoluteFill, Audio, Sequence, random, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
 import {staticFile} from './media';
 import {loadFont} from '@remotion/google-fonts/BalooTammudu2';
+import {ChannelName, NAME_PAUSE, PausedAudio, storyTime} from './channelName';
 
 const {fontFamily: telugu} = loadFont();
 
@@ -27,7 +28,7 @@ export const timeLines = (lines: BujjiLine[]) => {
 };
 export const bujjiDuration = (p: BujjiProps) => {
   const L = timeLines(p.lines);
-  return L[L.length - 1].e + (p.tail ?? 0.7);
+  return L[L.length - 1].e + (p.tail ?? 0.7) + NAME_PAUSE;
 };
 
 const W = 1920, H = 1080, GY = 915;
@@ -365,34 +366,41 @@ const Puppy: React.FC<PupLook> = ({wag = 0, ears = 'up', mouth = 'smile', happyE
       </Piece>
       <Piece d={ell(-58, -82, 30, 36)} fill="#FFF6E6" flat marker={false} />
       <g transform={`rotate(${tilt.toFixed(1)} -70 -110)`}>
-        <g transform={`rotate(${earRot} -60 -186)`}><Piece d={ell(-48, -158, 22, 42, -18)} fill={PEAR} flat /></g>
-        <Piece d={ell(-100, -150, 64, 56)} fill={PBROWN} />
-        <Piece d={ell(-146, -128, 34, 24)} fill={PSNOUT} flat marker={false} />
-        <Piece d={ell(-176, -138, 12, 10)} fill="#1E1A1A" flat marker={false}>
-          <path d={ell(-179, -141, 3.5, 2.5)} fill="#FFF" />
+        {/* far ear: just its tip shows behind the top of the head */}
+        <g transform={`rotate(${-earRot * 0.6} -96 -198)`}><Piece d="M-110,-204 Q-96,-222 -80,-204 Q-88,-176 -104,-178 Z" fill={PEAR} flat marker={false} /></g>
+        {/* neck joins the head to the body */}
+        <Piece d={ell(-62, -118, 36, 42)} fill={PBROWN} flat marker={false} />
+        {/* skull + long muzzle (side view, facing left) */}
+        <Piece d={ell(-98, -160, 58, 50)} fill={PBROWN} />
+        <Piece d="M-120,-150 Q-152,-158 -184,-146 Q-198,-126 -180,-112 Q-150,-102 -118,-116 Z" fill={PSNOUT} flat marker={false} />
+        <Piece d={ell(-188, -138, 12, 10)} fill="#1E1A1A" flat marker={false}>
+          <path d={ell(-191, -141, 3.5, 2.5)} fill="#FFF" />
         </Piece>
         {happyEyes ? (
-          <Line d="M-128,-164 Q-112,-182 -96,-164" w={7} />
+          <Line d="M-136,-170 Q-122,-186 -106,-170" w={7} />
         ) : (
-          <Piece d={ell(-112, -166, 14, 16)} fill="#FFFDF4" flat marker={false}>
-            <path d={ell(-112 + look[0] * 4, -165 + look[1] * 5, 8, 10)} fill="#1E1A1A" />
-            <path d={ell(-114 + look[0] * 4, -169 + look[1] * 5, 3, 3)} fill="#FFF" />
+          <Piece d={ell(-122, -172, 13, 15)} fill="#FFFDF4" flat marker={false}>
+            <path d={ell(-123 + look[0] * 4, -171 + look[1] * 5, 8, 10)} fill="#1E1A1A" />
+            <path d={ell(-125 + look[0] * 4, -175 + look[1] * 5, 3, 3)} fill="#FFF" />
           </Piece>
         )}
-        {ears === 'down' && <Line d="M-130,-190 L-100,-184" w={6} />}
+        <Line d={ears === 'down' ? 'M-138,-194 L-110,-188' : 'M-138,-192 Q-124,-200 -108,-194'} w={5} c="#5B3A1E" />
         {mouth === 'open' ? (
-          <Piece d={ell(-150, -106, 16, 14)} fill="#7A1E2A" flat marker={false}><path d={ell(-148, -98, 10, 7)} fill="#FF7A8A" /></Piece>
+          <Piece d={ell(-160, -110, 16, 13)} fill="#7A1E2A" flat marker={false}><path d={ell(-158, -102, 10, 7)} fill="#FF7A8A" /></Piece>
         ) : mouth === 'chew' ? (
-          <Piece d={ell(-152, -108, 14, 8)} fill="#E8A84A" flat marker={false} />
+          <Piece d={ell(-164, -112, 14, 8)} fill="#E8A84A" flat marker={false} />
         ) : mouth === 'sad' ? (
-          <Line d="M-166,-104 Q-150,-116 -134,-104" w={5} />
+          <Line d="M-176,-108 Q-160,-120 -144,-108" w={5} />
         ) : (
           <>
-            <Line d="M-168,-114 Q-152,-100 -138,-112" w={5} />
-            <Piece d={ell(-150, -100, 8, 9)} fill="#FF7A8A" flat marker={false} />
+            <Line d="M-180,-118 Q-162,-104 -146,-116" w={5} />
+            <Piece d={ell(-160, -104, 8, 9)} fill="#FF7A8A" flat marker={false} />
           </>
         )}
-        <g transform={`rotate(${-earRot} -132 -186)`}><Piece d={ell(-138, -150, 24, 44, 16)} fill={PEAR} flat /></g>
+        {/* near ear: hangs from the back of the head, behind the eye; flattens back when scared */}
+        <g transform={`rotate(${-earRot} -72 -200)`}>
+          <Piece d="M-86,-206 Q-66,-214 -52,-200 Q-38,-150 -50,-116 Q-62,-102 -74,-118 Q-90,-156 -86,-206 Z" fill={PEAR} flat />
+        </g>
       </g>
     </g>
   );
@@ -548,7 +556,9 @@ export const Bujji: React.FC<BujjiProps> = ({lines, audio, title = 'బుజ్
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const step = Math.floor(frame / 2);
-  const t = (step * 2) / fps;
+  const tReal = (step * 2) / fps;
+  const F = actionTimes(timeLines(lines)).CUT; // clouds closed: the story stops here for the channel name
+  const t = storyTime(tReal, F);
   const L = timeLines(lines);
   const jit = (id: string, a = 1.4) => {
     const x = (random(`${id}x${step}`) - 0.5) * a, y = (random(`${id}y${step}`) - 0.5) * a, r = (random(`${id}r${step}`) - 0.5) * a * 0.4;
@@ -813,6 +823,7 @@ export const Bujji: React.FC<BujjiProps> = ({lines, audio, title = 'బుజ్
         {lonelyK > 0 && <rect width={W} height={H} fill="#1E3A5F" opacity={0.24 * lonelyK} />}
         {memoryTint > 0 && <rect width={W} height={H} fill="#FFD9A0" opacity={memoryTint} />}
         {transition}
+        <ChannelName tt={tReal} F={F} step={step} />
         {t >= TITLE && (
           <g transform={`translate(0,${ip(t, TITLE, TITLE + 0.5, -260, 0, Easing.out(Easing.back(1.6))).toFixed(1)}) ${jit('title', 1.5)}`}>
             <Piece d="M560,50 L1360,50 L1384,82 L1360,114 L1384,146 L1360,178 L560,178 L536,146 L560,114 L536,82 Z" fill="#FFF6DC" />
@@ -823,11 +834,7 @@ export const Bujji: React.FC<BujjiProps> = ({lines, audio, title = 'బుజ్
         <rect width={W} height={H} filter="url(#paper)" />
         <rect width={W} height={H} fill="url(#vig)" />
       </svg>
-      {audio.map((a, i) => (
-        <Sequence key={i} from={Math.round(a.at * fps)} durationInFrames={a.dur ? Math.round(a.dur * fps) : undefined}>
-          <Audio src={staticFile(a.src)} volume={a.volume ?? 1} />
-        </Sequence>
-      ))}
+      <PausedAudio audio={audio} F={F} lines={timeLines(lines)} />
     </AbsoluteFill>
   );
 };

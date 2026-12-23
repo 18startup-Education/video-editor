@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadRemotionEnv, lambdaConfig, renderStillsOnLambda } from './lambda-render.mjs';
+import { loadRemotionEnv, lambdaConfig, computeLocal, renderStillsOnLambda } from './lambda-render.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAILED_MARK = path.join(ROOT, '.cloud-render-failed');
@@ -29,7 +29,7 @@ if (!comp || !propsFile || !outDir) {
   process.exit(2);
 }
 const cfg = lambdaConfig();
-if (!cfg) { console.error('Cloud rendering is not set up (no REMOTION_* settings in .env / .env.local).'); exit(2); }
+if (!cfg) { console.error(computeLocal() ? 'Lambda is switched off (Local in the AI editor): run this on this PC instead.' : 'Cloud rendering is not set up (no REMOTION_* settings in .env / .env.local).'); exit(2); }
 
 const props = JSON.parse(fs.readFileSync(propsFile, 'utf8'));
 const frames = (flag('frames') || '').split(',').filter((x) => x.trim() !== '').map(Number).filter((n) => Number.isFinite(n) && n >= 0);

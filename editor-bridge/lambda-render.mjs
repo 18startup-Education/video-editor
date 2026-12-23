@@ -19,8 +19,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { piecesEligible, pieceFrames, planPieces, cacheDirFor, readMeta, writeMeta, joinPieces, frameCount, dropCache } from './pieces.mjs';
 
 const SIGNED_FOR = 6 * 60 * 60; // seconds the footage links stay valid (longer than any render)
 const MEDIA_PREFIX = 'editor-media/';
@@ -42,7 +44,21 @@ export function loadRemotionEnv(root) {
   }
 }
 
+// The Lambda / Local switch in the AI editor panel: while .compute-local is in the editing folder,
+// everything runs on this PC (lambdaConfig() is null, so every cloud CLI exits 2 and its caller
+// takes the local path, and render-guard.mjs allows local renders). No file = Lambda (the default).
+const EDIT_ROOT = process.env.EDITOR_ROOT ? path.resolve(process.env.EDITOR_ROOT) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const LOCAL_MARK = path.join(EDIT_ROOT, '.compute-local');
+export const computeLocal = () => fs.existsSync(LOCAL_MARK);
+export function setComputeLocal(on) {
+  if (on) fs.writeFileSync(LOCAL_MARK, new Date().toISOString());
+  else fs.rmSync(LOCAL_MARK, { force: true });
+  // Exits while Local was on leave .cloud-render-failed, which would let local renders through for 30 minutes.
+  fs.rmSync(path.join(EDIT_ROOT, '.cloud-render-failed'), { force: true });
+}
+
 export function lambdaConfig() {
+  if (computeLocal()) return null;
   const e = process.env;
   const region = e.REMOTION_AWS_REGION || e.AWS_REGION || '';
   const functionName = e.REMOTION_LAMBDA_FUNCTION || '';
@@ -185,6 +201,143 @@ export async function stageMedia({ cfg, root, props, onProgress = () => {}, stop
 }
 
 /**
+ * One renderMediaOnLambda call, waited for and downloaded to target. Waits and tries again while the
+ * account is out of Lambdas. onFrac(0..1) follows the render; returns its cost in dollars.
+ */
+async function renderToFile({ lambda, cfg, bucket, params, target, onFrac = () => {}, onBusy = () => {}, stopped = () => false }) {
+  const attempt = async () => {
+    const { renderId, bucketName } = await lambda.renderMediaOnLambda({
+      region: cfg.region, functionName: cfg.functionName, serveUrl: cfg.serveUrl,
+      privacy: 'private', downloadBehavior: null, forceBucketName: bucket, maxRetries: 2, enableCancellation: true,
+      ...(process.env.REMOTION_LICENSE_KEY ? { licenseKey: process.env.REMOTION_LICENSE_KEY } : {}),
+      ...params,
+    });
+    for (;;) {
+      if (stopped()) {
+        await lambda.cancelRenderOnLambda({ region: cfg.region, bucketName, renderId }).catch(() => {});
+        throw new Error('cancelled');
+      }
+      const prog = await lambda.getRenderProgress({ region: cfg.region, functionName: cfg.functionName, bucketName, renderId });
+      if (prog.fatalErrorEncountered) {
+        const err = prog.errors?.find((x) => x.isFatal) || prog.errors?.[0];
+        const e = new Error(`Cloud render failed: ${err?.message || 'unknown error'}`);
+        e.busy = BUSY.test(err?.message || '');
+        if (e.busy) await lambda.cancelRenderOnLambda({ region: cfg.region, bucketName, renderId }).catch(() => {});
+        throw e;
+      }
+      if (prog.done) return { prog, renderId, bucketName };
+      onFrac(prog.overallProgress || 0);
+      await pause(1500);
+    }
+  };
+  let prog, renderId, bucketName;
+  for (let i = 0; ; i++) {
+    try { ({ prog, renderId, bucketName } = await attempt()); break; }
+    catch (e) {
+      const busy = e.busy || BUSY.test(`${e?.name} ${e?.message}`);
+      if (!busy || stopped() || i >= BUSY_WAITS.length) throw e;
+      for (let sec = BUSY_WAITS[i]; sec > 0; sec--) {
+        if (stopped()) throw new Error('cancelled');
+        onBusy(sec);
+        await pause(1000);
+      }
+    }
+  }
+  const outBucket = prog.outBucket || bucketName;
+  const link = await lambda.presignUrl({ region: cfg.region, bucketName: outBucket, objectKey: prog.outKey, expiresInSeconds: 3600 });
+  const res = await fetch(link);
+  if (!res.ok || !res.body) throw new Error(`Could not download the cloud render (HTTP ${res.status}).`);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(target + '.part'));
+  fs.renameSync(target + '.part', target);
+  lambda.deleteRender?.({ region: cfg.region, bucketName: outBucket, renderId }).catch(() => {});
+  return Number(prog.costs?.accruedSoFar) || 0;
+}
+
+/**
+ * The export in pieces (see pieces.mjs): only the pieces that changed since the last render of this
+ * video are rendered on Lambda; the rest come from .render-cache/. Returns null when this render
+ * cannot be done in pieces (the caller renders it whole).
+ */
+async function renderInPieces({ cfg, root, comp, props, extra, target, onProgress, stopped }) {
+  const opts = optionsFromArgs(extra);
+  if (!piecesEligible(comp, opts, props)) return null;
+  const total = props.durationInFrames;
+  const dir = cacheDirFor(root, comp, opts, props);
+  const old = readMeta(dir) || {};
+  // Keep the earlier piece length while the video's length stays about the same, so pieces still match.
+  const fresh = pieceFrames(total, props.fps);
+  const size = old.size && old.total && Math.abs(old.total - total) < total * 0.5 ? old.size : fresh;
+  const { pieces } = planPieces({ root, comp, props, opts, size });
+  const have = (p) => {
+    const o = old.size === size && old.pieces?.[p.s];
+    return o && o.e === p.e && o.hash === p.hash && fs.existsSync(path.join(dir, o.file)) ? o.file : null;
+  };
+  const todo = pieces.filter((p) => !have(p));
+  const kept = pieces.length - todo.length;
+  console.log(`[pieces] ${comp}: ${pieces.length} pieces of ${size} frames, ${todo.length} to render, ${kept} unchanged`);
+  if (!todo.length) {
+    onProgress('Nothing changed: joining the saved parts', 0.9);
+    joinPieces(pieces.map((p) => path.join(dir, have(p))), target, pieces.map((p) => p.e - p.s + 1), props.fps);
+    onProgress('Done', 1);
+    return { costs: '$0.000', pieces: { total: pieces.length, rendered: 0 } };
+  }
+
+  const { lambda, bucket, __mediaUrls } = await stageMedia({ cfg, root, props, onProgress, stopped });
+  fs.mkdirSync(dir, { recursive: true });
+  const inputProps = { ...props, __mediaUrls };
+  const L = Number(process.env.REMOTION_LAMBDA_CONCURRENCY) || 8;
+  // Up to 3 parts at once. The account's limit counts each part's own orchestrator too, so k parts
+  // with n renderers each use k * (n + 1) of the L + 2 Lambdas (L leaves 2 spare, as for a whole render).
+  const parallel = Math.max(1, Math.min(todo.length, 3, Math.floor((L + 2) / 3)));
+  const perPiece = Math.max(1, Math.min(8, Math.floor((L + 2) / parallel) - 1));
+  const label = todo.length === pieces.length
+    ? `Rendering all ${pieces.length} parts in the cloud`
+    : `Rendering ${todo.length} changed part${todo.length === 1 ? '' : 's'} in the cloud (${kept} unchanged)`;
+  const frames = todo.reduce((n, p) => n + p.e - p.s + 1, 0) || 1;
+  const frac = new Map();
+  let busyNote = '';
+  const report = () => {
+    const d = todo.reduce((n, p) => n + (frac.get(p.s) || 0) * (p.e - p.s + 1), 0);
+    onProgress(busyNote || label, 0.3 + 0.62 * (d / frames));
+  };
+  report();
+  let cost = 0;
+  const done = new Map();
+  const ver = Date.now().toString(36);
+  const one = async (p) => {
+    const file = `piece_${String(p.s).padStart(6, '0')}_${p.hash.slice(0, 10)}_${ver}.mp4`;
+    const len = p.e - p.s + 1;
+    cost += await renderToFile({
+      lambda, cfg, bucket, target: path.join(dir, file), stopped,
+      params: { composition: comp, inputProps, frameRange: [p.s, p.e], concurrency: Math.max(1, Math.min(perPiece, Math.floor(len / 20))), ...opts },
+      onFrac: (f) => { frac.set(p.s, f); busyNote = ''; report(); },
+      onBusy: (sec) => { busyNote = `Cloud busy (another render is using it), trying again in ${sec}s`; report(); },
+    });
+    if (frameCount(path.join(dir, file)) !== len) throw new Error(`Part ${p.s}-${p.e} came back with the wrong number of frames.`);
+    frac.set(p.s, 1);
+    done.set(p.s, file);
+    report();
+  };
+  const queue = [...todo];
+  const workers = Array.from({ length: Math.min(parallel, queue.length) }, async () => { while (queue.length) await one(queue.shift()); });
+  await Promise.all(workers);
+
+  onProgress('Joining the parts', 0.93);
+  const files = pieces.map((p) => done.get(p.s) || have(p));
+  joinPieces(files.map((f) => path.join(dir, f)), target, pieces.map((p) => p.e - p.s + 1), props.fps);
+  if (frameCount(target) !== total) {
+    dropCache(dir);
+    throw new Error(`The joined video has ${frameCount(target)} frames, not ${total}.`);
+  }
+  const meta = { size, total, comp, pieces: {} };
+  pieces.forEach((p, i) => { meta.pieces[p.s] = { e: p.e, hash: p.hash, file: files[i] }; });
+  writeMeta(dir, meta);
+  onProgress('Done', 1);
+  return { costs: `$${cost.toFixed(3)}`, pieces: { total: pieces.length, rendered: todo.length } };
+}
+
+/**
  * Renders one export on Lambda.
  * @param {object} a
  * @param {object} a.cfg       lambdaConfig()
@@ -197,6 +350,13 @@ export async function stageMedia({ cfg, root, props, onProgress = () => {}, stop
  * @param {() => boolean} a.stopped  true once the user pressed Stop
  */
 export async function renderOnLambda({ cfg, root, comp, props, extra, target, onProgress, stopped }) {
+  try {
+    const r = await renderInPieces({ cfg, root, comp, props, extra, target, onProgress, stopped });
+    if (r) return r;
+  } catch (e) {
+    if (stopped() || e?.message === 'cancelled' || e?.noFallback) throw e;
+    console.error('[pieces] failed, rendering the whole video instead:', e?.message || e);
+  }
   const { lambda, s3, client, bucket, __mediaUrls } = await stageMedia({ cfg, root, props, onProgress, stopped });
   const check = () => { if (stopped()) throw new Error('cancelled'); };
   const attempt = async () => {

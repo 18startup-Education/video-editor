@@ -5,6 +5,7 @@ import React from 'react';
 import {AbsoluteFill, Audio, Sequence, random, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
 import {staticFile} from './media';
 import {loadFont} from '@remotion/google-fonts/BalooTammudu2';
+import {ChannelName, NAME_PAUSE, PausedAudio, storyTime} from './channelName';
 
 const {fontFamily: telugu} = loadFont();
 
@@ -28,7 +29,7 @@ export const timeLines = (lines: ChintuLine[]) => {
 };
 export const chintuDuration = (p: ChintuProps) => {
   const L = timeLines(p.lines);
-  return L[L.length - 1].e + (p.tail ?? 0.8);
+  return L[L.length - 1].e + (p.tail ?? 0.8) + NAME_PAUSE;
 };
 
 const W = 1920, H = 1080, GY = 915;
@@ -36,7 +37,7 @@ const ease = Easing.inOut(Easing.cubic);
 const pop = Easing.out(Easing.back(2.2));
 const ip = (t: number, a: number, b: number, v0: number, v1: number, e = ease) =>
   t <= a ? v0 : t >= b ? v1 : v0 + (v1 - v0) * e((t - a) / (b - a));
-const ell = (cx: number, cy: number, rx: number, ry: number, rot = 0) => {
+export const ell = (cx: number, cy: number, rx: number, ry: number, rot = 0) => {
   const c = Math.cos((rot * Math.PI) / 180), s = Math.sin((rot * Math.PI) / 180);
   let d = '';
   for (let i = 0; i < 40; i++) {
@@ -58,18 +59,18 @@ const quad = (t: number, p0: number[], c: number[], p1: number[]) => [
 ];
 const zoom = (k: number, cx: number, cy: number) => `translate(${cx},${cy}) scale(${k.toFixed(4)}) translate(${-cx},${-cy})`;
 
-const Piece: React.FC<{d: string; fill: string; flat?: boolean; marker?: boolean; opacity?: number; children?: React.ReactNode}> = ({d, fill, flat, marker = true, opacity, children}) => (
+export const Piece: React.FC<{d: string; fill: string; flat?: boolean; marker?: boolean; opacity?: number; children?: React.ReactNode}> = ({d, fill, flat, marker = true, opacity, children}) => (
   <g filter={`url(#${flat ? 'flat' : 'cut'})`} opacity={opacity}>
     <path d={d} fill={fill} />
     {marker && <path d={d} fill="url(#mk)" />}
     {children}
   </g>
 );
-const Line: React.FC<{d: string; w?: number; c?: string}> = ({d, w = 7, c = '#1E1A1A'}) => (
+export const Line: React.FC<{d: string; w?: number; c?: string}> = ({d, w = 7, c = '#1E1A1A'}) => (
   <path d={d} fill="none" stroke={c} strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />
 );
 
-const Defs = () => (
+export const Defs = () => (
   <defs>
     <filter id="cut" x="-15%" y="-15%" width="140%" height="140%">
       <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves={2} seed={3} result="w" />
@@ -120,10 +121,23 @@ const Defs = () => (
 );
 
 // ---------------------------------------------------------------- faces
-type Mouth = 'smile' | 'open' | 'o' | 'worried' | 'grin' | 'frown' | 'strain';
+type Mouth = 'smile' | 'open' | 'o' | 'worried' | 'grin' | 'frown' | 'strain' | 'laugh';
 const mouthEl = (m: Mouth, y: number, k = 1) => {
   switch (m) {
     case 'open': return <Piece d={ell(0, y + 4, 17 * k, 21 * k)} fill="#7A1E2A" flat marker={false}><path d={ell(0, y + 16 * k, 10 * k, 6 * k)} fill="#E86A7A" /></Piece>;
+    // a big open laugh: wide half-moon, top teeth, tongue (used by ChintuAvatar)
+    case 'laugh': {
+      const m = `M${-40 * k},${y - 12} Q0,${y + 62 * k} ${40 * k},${y - 12} Z`;
+      return (
+        <Piece d={m} fill="#7A1E2A" flat marker={false}>
+          <clipPath id={`laugh${y}${k}`}><path d={m} /></clipPath>
+          <g clipPath={`url(#laugh${y}${k})`}>
+            <path d={`M${-29 * k},${y - 8} L${29 * k},${y - 8} L${26 * k},${y + 3} Q0,${y + 6} ${-26 * k},${y + 3} Z`} fill="#FFF" />
+            <path d={ell(0, y + 20 * k, 18 * k, 9 * k)} fill="#E86A7A" />
+          </g>
+        </Piece>
+      );
+    }
     case 'o': return <Piece d={ell(0, y + 2, 10 * k, 11 * k)} fill="#7A1E2A" flat marker={false} />;
     case 'grin': return <Piece d={`M${-30 * k},${y - 6} Q0,${y + 36 * k} ${30 * k},${y - 6} Z`} fill="#7A1E2A" flat marker={false}><path d={`M${-26 * k},${y - 4} L${26 * k},${y - 4} L${22 * k},${y + 4} L${-22 * k},${y + 4} Z`} fill="#FFF" /></Piece>;
     case 'strain': return <Piece d={rect(-26 * k, y - 6, 26 * k, y + 10)} fill="#FFFFFF" flat marker={false}><path d={`M${-26 * k},${y + 2} L${26 * k},${y + 2}`} stroke="#1E1A1A" strokeWidth={4} /></Piece>;
@@ -184,16 +198,16 @@ const Basket: React.FC<{level: number; handle?: boolean}> = ({level, handle = tr
 // ---------------------------------------------------------------- kids (feet at (0,0), head top near y=-520)
 type KidLook = {
   raiseL?: number; raiseR?: number; kick?: number; mouth?: Mouth; look?: [number, number]; brows?: Brows; tilt?: number;
-  happyEyes?: boolean; armLen?: number; holdL?: boolean; holdR?: boolean; bite?: boolean; back?: boolean; sweat?: number;
+  happyEyes?: boolean; smileEyes?: boolean; armLen?: number; holdL?: boolean; holdR?: boolean; bite?: boolean; back?: boolean; sweat?: number;
 };
 type KidStyle = {skin: string; shirt: string; shorts?: string; frock?: string; star?: boolean; girl?: boolean};
-const CHINTU: KidStyle = {skin: '#D9955F', shirt: '#FF3B30', shorts: '#2E6BF0', star: true};
+export const CHINTU: KidStyle = {skin: '#D9955F', shirt: '#FF3B30', shorts: '#2E6BF0', star: true};
 const CHINNI: KidStyle = {skin: '#C98252', shirt: '#FFC21F', frock: '#FFC21F', girl: true};
 const KID_A: KidStyle = {skin: '#B87447', shirt: '#12B76A', shorts: '#7A4FD6'};
 const KID_B: KidStyle = {skin: '#D9955F', shirt: '#FF7FB0', frock: '#FF7FB0', girl: true};
 
-const Kid: React.FC<KidLook & {s: KidStyle}> = ({s, raiseL = 8, raiseR = 8, kick = 0, mouth = 'smile', look = [0, 0], brows = 'normal', tilt = 0,
-  happyEyes, armLen = 125, holdL, holdR, bite, back, sweat = 0}) => {
+export const Kid: React.FC<KidLook & {s: KidStyle}> = ({s, raiseL = 8, raiseR = 8, kick = 0, mouth = 'smile', look = [0, 0], brows = 'normal', tilt = 0,
+  happyEyes, smileEyes, armLen = 125, holdL, holdR, bite, back, sweat = 0}) => {
   const L = armLen;
   const arm = (side: -1 | 1, raise: number, hold?: boolean) => (
     <g transform={`rotate(${side < 0 ? raise : -raise} ${side * 70} -285)`}>
@@ -255,6 +269,18 @@ const Kid: React.FC<KidLook & {s: KidStyle}> = ({s, raiseL = 8, raiseR = 8, kick
             {[-32, 32].map((ex) =>
               happyEyes ? (
                 <Line key={ex} d={`M${ex - 18},${-386} Q${ex},${-408} ${ex + 18},${-386}`} w={7} />
+              ) : smileEyes ? (
+                // open but squeezed up by the cheeks: an arched eye, the lower lid curving up, pupil peeking
+                <g key={ex}>
+                  <clipPath id={`se${ex}`}><path d={`M${ex - 20},${-380} Q${ex},${-428} ${ex + 20},${-380} Q${ex},${-386} ${ex - 20},${-380} Z`} /></clipPath>
+                  <Piece d={`M${ex - 20},${-380} Q${ex},${-428} ${ex + 20},${-380} Q${ex},${-386} ${ex - 20},${-380} Z`} fill="#FFFDF4" flat marker={false}>
+                    <g clipPath={`url(#se${ex})`}>
+                      <path d={ell(ex + look[0] * 5, -392, 10, 12)} fill="#1E1A1A" />
+                      <path d={ell(ex + look[0] * 5 - 3, -397, 3.5, 3.5)} fill="#FFF" />
+                    </g>
+                  </Piece>
+                  <Line d={`M${ex - 22},${-379} Q${ex},${-430} ${ex + 22},${-379}`} w={6} />
+                </g>
               ) : (
                 <Piece key={ex} d={ell(ex, -392, 19, 23)} fill="#FFFDF4" flat marker={false}>
                   <path d={ell(ex + look[0] * 7, -390 + look[1] * 9, 10, 12)} fill="#1E1A1A" />
@@ -299,7 +325,7 @@ const Crow: React.FC<{wing: number; beakOpen?: boolean; look?: number; mango?: b
 );
 
 // ---------------------------------------------------------------- scenery
-const Cloud: React.FC<{x: number; y: number; k: number; c?: string}> = ({x, y, k, c = '#FFFFFF'}) => (
+export const Cloud: React.FC<{x: number; y: number; k: number; c?: string}> = ({x, y, k, c = '#FFFFFF'}) => (
   <Piece fill={c} d={`M${x},${y} C${x - 10},${y - 60 * k} ${x + 70 * k},${y - 90 * k} ${x + 110 * k},${y - 50 * k} C${x + 140 * k},${y - 110 * k} ${x + 240 * k},${y - 90 * k} ${x + 240 * k},${y - 30 * k} C${x + 300 * k},${y - 40 * k} ${x + 310 * k},${y + 20 * k} ${x + 260 * k},${y + 30 * k} L${x + 10},${y + 30 * k} C${x - 40 * k},${y + 30 * k} ${x - 40 * k},${y} ${x},${y} Z`} />
 );
 const TREE_MANGOES: [number, number][] = [[150, 400], [250, 300], [420, 260], [520, 400], [330, 420], [210, 200], [470, 170], [600, 300], [90, 300], [380, 120]];
@@ -399,7 +425,9 @@ export const Chintu: React.FC<ChintuProps> = ({lines, audio, title = 'అన్�
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const step = Math.floor(frame / 2);
-  const t = (step * 2) / fps;
+  const tReal = (step * 2) / fps;
+  const F = timeLines(lines)[1].a + (timeLines(lines)[1].cutAt ?? timeLines(lines)[1].dur * 0.45); // clouds closed: the story stops here for the channel name
+  const t = storyTime(tReal, F);
   const tc = frame / fps; // captions follow real time
   const L = timeLines(lines);
   const jit = (id: string, a = 1.4) => {
@@ -636,6 +664,7 @@ export const Chintu: React.FC<ChintuProps> = ({lines, audio, title = 'అన్�
         <g transform={jit('all', 0.6)} filter={ripple > 1 ? 'url(#dream)' : undefined}>{scene}</g>
         {memoryTint > 0 && <rect width={W} height={H} fill="#FFD9A0" opacity={memoryTint} />}
         {transition}
+        <ChannelName tt={tReal} F={F} step={step} />
         {t >= TITLE && (
           <g transform={`translate(0,${ip(t, TITLE, TITLE + 0.5, -260, 0, Easing.out(Easing.back(1.6))).toFixed(1)}) ${jit('title', 1.5)}`}>
             <Piece d="M600,50 L1320,50 L1344,82 L1320,114 L1344,146 L1320,178 L600,178 L576,146 L600,114 L576,82 Z" fill="#FFF6DC" />
@@ -654,11 +683,7 @@ export const Chintu: React.FC<ChintuProps> = ({lines, audio, title = 'అన్�
           </div>
         </div>
       )}
-      {audio.map((a, i) => (
-        <Sequence key={i} from={Math.round(a.at * fps)} durationInFrames={a.dur ? Math.round(a.dur * fps) : undefined}>
-          <Audio src={staticFile(a.src)} volume={a.volume ?? 1} />
-        </Sequence>
-      ))}
+      <PausedAudio audio={audio} F={F} lines={timeLines(lines)} />
     </AbsoluteFill>
   );
 };

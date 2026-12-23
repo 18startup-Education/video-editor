@@ -5,6 +5,7 @@ import React from 'react';
 import {AbsoluteFill, Audio, Sequence, random, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
 import {staticFile} from './media';
 import {loadFont} from '@remotion/google-fonts/BalooTammudu2';
+import {ChannelName, NAME_PAUSE, PausedAudio, storyTime} from './channelName';
 
 const {fontFamily: telugu} = loadFont();
 
@@ -27,7 +28,7 @@ export const timeLines = (lines: TatayyaLine[]) => {
 };
 export const tatayyaDuration = (p: TatayyaProps) => {
   const L = timeLines(p.lines);
-  return L[L.length - 1].e + (p.tail ?? 0.7);
+  return L[L.length - 1].e + (p.tail ?? 0.7) + NAME_PAUSE;
 };
 
 const W = 1920, H = 1080, GY = 915;
@@ -564,7 +565,9 @@ export const Tatayya: React.FC<TatayyaProps> = ({lines, audio, title = 'తా�
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const step = Math.floor(frame / 2);
-  const t = (step * 2) / fps;
+  const tReal = (step * 2) / fps;
+  const F = actionTimes(timeLines(lines)).CUT; // clouds closed: the story stops here for the channel name
+  const t = storyTime(tReal, F);
   const L = timeLines(lines);
   const jit = (id: string, a = 1.4) => {
     const x = (random(`${id}x${step}`) - 0.5) * a, y = (random(`${id}y${step}`) - 0.5) * a, r = (random(`${id}r${step}`) - 0.5) * a * 0.4;
@@ -756,6 +759,7 @@ export const Tatayya: React.FC<TatayyaProps> = ({lines, audio, title = 'తా�
         {lonelyK > 0 && <rect width={W} height={H} fill="#1E3A5F" opacity={0.24 * lonelyK} />}
         {memoryTint > 0 && <rect width={W} height={H} fill="#FFD9A0" opacity={memoryTint} />}
         {transition}
+        <ChannelName tt={tReal} F={F} step={step} />
         {t >= TITLE && (
           <g transform={`translate(0,${ip(t, TITLE, TITLE + 0.5, -260, 0, Easing.out(Easing.back(1.6))).toFixed(1)}) ${jit('title', 1.5)}`}>
             <Piece d="M600,50 L1320,50 L1344,82 L1320,114 L1344,146 L1320,178 L600,178 L576,146 L600,114 L576,82 Z" fill="#FFF6DC" />
@@ -766,11 +770,7 @@ export const Tatayya: React.FC<TatayyaProps> = ({lines, audio, title = 'తా�
         <rect width={W} height={H} filter="url(#paper)" />
         <rect width={W} height={H} fill="url(#vig)" />
       </svg>
-      {audio.map((a, i) => (
-        <Sequence key={i} from={Math.round(a.at * fps)} durationInFrames={a.dur ? Math.round(a.dur * fps) : undefined}>
-          <Audio src={staticFile(a.src)} volume={a.volume ?? 1} />
-        </Sequence>
-      ))}
+      <PausedAudio audio={audio} F={F} lines={timeLines(lines)} />
     </AbsoluteFill>
   );
 };

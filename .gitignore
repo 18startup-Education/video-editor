@@ -4,6 +4,7 @@
 !.env.example
 !cloud/.env.example
 editor-bridge/token.txt
+.rclone-stories.conf*
 *.pem
 *.key
 
@@ -48,3 +49,6 @@ skills/.trash/
 # Left by lambda-*-cli.mjs when a cloud render fails (lets render-guard allow a local fallback)
 .cloud-render-failed
 cloud/*.log
+/.render-cache/
+/.speech-online-failed
+.compute-local

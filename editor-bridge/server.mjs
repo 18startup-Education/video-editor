@@ -19,7 +19,7 @@ import os from 'node:os';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadRemotionEnv, lambdaConfig, lambdaSupports, renderOnLambda } from './lambda-render.mjs';
+import { loadRemotionEnv, lambdaConfig, lambdaSupports, renderOnLambda, computeLocal, setComputeLocal } from './lambda-render.mjs';
 import { createStories } from './stories.mjs';
 import { watchUsage } from './usage.mjs';
 
@@ -29,9 +29,9 @@ const ROOT = process.env.EDITOR_ROOT ? path.resolve(process.env.EDITOR_ROOT) : p
 const PROJECTS = path.join(ROOT, 'projects');
 // git ignores projects/, so a fresh clone has none: make it here, or linking a folder in fails (ENOENT).
 fs.mkdirSync(PROJECTS, { recursive: true });
-// Cloud rendering on Remotion Lambda: on when .env has the REMOTION_* settings (lambda-render.mjs).
+// Cloud rendering on Remotion Lambda: on when .env has the REMOTION_* settings (lambda-render.mjs)
+// and the Lambda / Local switch in the AI editor panel is on Lambda (read at each export).
 loadRemotionEnv(ROOT);
-const LAMBDA = lambdaConfig();
 // EDITOR_MODE=cloud: the bridge runs on a server behind HTTPS (Caddy) instead of on this PC.
 // Off by default, so the PC set-up behaves exactly as before.
 const CLOUD = process.env.EDITOR_MODE === 'cloud';
@@ -127,6 +127,8 @@ const notePaths = (note) => (CLOUD
 const OWN_GROUP = process.platform !== 'win32';
 // Every render the AI runs goes to AWS Lambda: render-guard.mjs refuses local renders unless the cloud just failed.
 const RENDER_GUARD = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `node "${path.join(ROOT, 'editor-bridge', 'render-guard.mjs').replace(/\\/g, '/')}"` }] }] } });
+// The Lambda / Local switch is on Local (.compute-local): everything runs on this PC.
+const LOCAL_RENDERING = '- RENDERING: the user switched the AI editor to Local, so everything runs on this PC, not on AWS Lambda. Render videos with `python tools/render.py <name>` or `npx remotion render`, storyboard stills with `npx remotion still`, and build cut sources with tools/cut_source.py (it uses the graphics card). Never call editor-bridge/lambda-render-cli.mjs, lambda-still-cli.mjs or cut-source-cli.mjs, and never run `npm run lambda:site`. Pipe render output to projects/<name>/work/render.log as before. A local render takes several minutes, so say so before starting.';
 const systemNote = (id) => `You are running behind the Video Editor page in Content Studio, the user's web front end for the editing folder (the current folder). The current project is projects/${id}.
 - Follow CLAUDE.md and the long-form-whiteboard-animation skill exactly: same intake, pipeline, rules and approval gates (plan, style frames, storyboard, preview, final). Load other skills (telugu-captions, resolve-handoff, remotion-*) when that skill says so. EXCEPTION: when the user asks for an animated story, lyric or story video in the illustrated style, or the project has work/story/, follow the story-animation skill instead (its own intake, story bible, character sheets, shots, approvals).
 - The user cannot see tool dialogs and cannot answer AskUserQuestion. Ask questions as a short numbered list in your reply, give your default for each, and end your turn to wait.
@@ -138,7 +140,7 @@ const systemNote = (id) => `You are running behind the Video Editor page in Cont
 - In a Testimonial / AlumniStory edit, srcParts (when present) lists the parts of the source video that play, end to end, in source seconds (remotion/src/srcparts.tsx): the user cuts footage on the timeline that way, and everything else is already timed to the result. Keep it: if you re-cut or rebuild the source video, apply srcParts to it first and then remove srcParts, so nothing the user cut comes back.
 - The volumes, fades and colour set on the editor's timeline (voiceVolume, music.volume/duckVolume, sounds and element volumes, fadeIn/fadeOut, grade) are the user's own choices, even when they differ from the skill's defaults or from an earlier preview. Every export (preview or final) renders them exactly as set: never remix, replace or re-encode the exported audio, never normalise it (no loudnorm, no -14 LUFS pass, no limiter), never put back an earlier or \"original\" level, and never change those settings unless the user asks. If one looks wrong (for example the voice clips at a high volume), export as set anyway, then say so in your reply and suggest a value.
 - Keep replies short and in plain language; the user reads them in a chat panel.
-- RENDERING: render every video on AWS Lambda, never on this PC first. Use \`node editor-bridge/lambda-render-cli.mjs <Composition> <props.json> <out.mp4> --crf=18 2>&1 | tee projects/<name>/work/render.log\` (e.g. Composition Chintu with projects/Chintu/work/edit.json). Exit 0 = done in the cloud (about 1-2 minutes). Only if it exits 1 (cloud failed) or 2 (not set up), say so in your reply and then render locally with \`npx remotion render\`. Never start with \`npx remotion render\`: a local render takes 15 minutes at full CPU. Storyboard stills also render on Lambda (one Lambda per frame, about 30 s for a whole storyboard): \`node editor-bridge/lambda-still-cli.mjs <Composition> <props.json> <outDir> --every=60 --offset=2 --duration=<frames> [--frames=key,frames] [--scale=0.5] 2>&1 | tee projects/<name>/work/stills.log\`; it writes <outDir>/frame_<NNNNN>.jpg. Never \`npx remotion still\` unless that exits 1 or 2. After any change to remotion/src, upload the code first (\`cd remotion && npm run lambda:site\`), or the cloud renders the old version.
+${computeLocal() ? LOCAL_RENDERING : `- RENDERING: render every video on AWS Lambda, never on this PC first. Use \`node editor-bridge/lambda-render-cli.mjs <Composition> <props.json> <out.mp4> --crf=18 2>&1 | tee projects/<name>/work/render.log\` (e.g. Composition Chintu with projects/Chintu/work/edit.json). Exit 0 = done in the cloud (about 1-2 minutes). Only if it exits 1 (cloud failed) or 2 (not set up), say so in your reply and then render locally with \`npx remotion render\`. Never start with \`npx remotion render\`: a local render takes 15 minutes at full CPU. Storyboard stills also render on Lambda (one Lambda per frame, about 30 s for a whole storyboard): \`node editor-bridge/lambda-still-cli.mjs <Composition> <props.json> <outDir> --every=60 --offset=2 --duration=<frames> [--frames=key,frames] [--scale=0.5] 2>&1 | tee projects/<name>/work/stills.log\`; it writes <outDir>/frame_<NNNNN>.jpg. Never \`npx remotion still\` unless that exits 1 or 2. After any change to remotion/src, upload the code first (\`cd remotion && npm run lambda:site\`), or the cloud renders the old version.`}
 - PROGRESS BAR: the chat shows a progress bar for your turn, driven only by markers you write. At the very start of EVERY turn, before any tool call, write one line \`[[progress 0/N: first step]]\` where N is the number of steps this request needs (a quick answer is 1 step). Each time you finish a step write \`[[progress k/N: next step]]\` (k = steps done; the label is the step now starting, a few plain words like "rendering the storyboard"). If the work turns out bigger, raise N. End with \`[[progress N/N: done]]\`. Put each marker on its own line; the page hides them, so never mention them.`;
 
 // ---------- project paths ----------
@@ -608,6 +610,9 @@ function runTurn(id, text) {
         if (m.error) emit(id, dir, { kind: 'error', text: authHint(m.message?.content?.[0]?.text || m.error) });
       } else if (m.type === 'result') {
         sawResult = true;
+        // Claude's own time this turn: duration_api_ms is the time spent waiting on the model (thinking
+        // and writing, sub-agents included), as opposed to the tools it ran. Shown in the usage table.
+        me.claude = { secs: Math.round((m.duration_api_ms || 0) / 1000), turns: Number(m.num_turns) || 0 };
         if (me.progress?.total) setProgress(id, dir, me, { done: me.progress.total, label: 'Done' });
         emit(id, dir, { kind: 'done', ok: !m.is_error, cost: m.total_cost_usd ?? null, seconds: Math.round((m.duration_ms || 0) / 1000) });
       }
@@ -619,7 +624,7 @@ function runTurn(id, text) {
   child.on('close', (code) => {
     clearInterval(me.renderTimer);
     const use = me.usage.stop();
-    emit(id, dir, { kind: 'usage', label: 'This turn', ...use, lambda: { ...use.lambda, ...cloudCost(dir, me.progress?.started || 0) } });
+    emit(id, dir, { kind: 'usage', label: 'This turn', ...use, lambda: { ...use.lambda, ...cloudCost(dir, me.progress?.started || 0) }, ...(me.claude ? { claude: me.claude } : {}) });
     const stopped = me.stopped;
     if (jobs.get(id) === me) jobs.delete(id);
     if (!sawResult) emit(id, dir, stopped ? { kind: 'note', text: 'Stopped.' } : { kind: 'error', text: `The editor stopped unexpectedly (exit ${code}). ${err.trim().split('\n').slice(-3).join(' ')}` });
@@ -673,6 +678,7 @@ function startLogin(kind) {
   child.on('close', (code) => {
     if (l.state !== 'waiting') return;
     l.state = code === 0 ? 'done' : 'failed';
+    if (code === 0 && !CLOUD) stories.signedIn(); // failed stories are tried again straight away
     l.message = code === 0 ? '' : (out.replace(/https:\/\/\S+/g, '').trim().split('\n').slice(-2).join(' ') || `Sign-in stopped (exit ${code}).`);
   });
   // Answer once the link is known (or after a few seconds).
@@ -861,6 +867,7 @@ function startExport(id, mode, opts = {}) {
   const render = async (target, extra, from, to) => {
     // Remotion Lambda when set up (.env): the footage the edit uses is uploaded once, the render runs
     // on AWS and the file comes back here. If the cloud render fails, it renders on this PC instead.
+    const LAMBDA = lambdaConfig();
     if (LAMBDA && lambdaSupports(extra)) {
       me.cloud = true;
       try {
@@ -951,7 +958,7 @@ function startExport(id, mode, opts = {}) {
       const F = FORMATS[opts.format];
       if (!F) throw new Error('Unknown format.');
       const props = JSON.parse(fs.readFileSync(p.file, 'utf8'));
-      const portrait = props.format === '9:16' || !['Edit', 'Promo', 'Story'].includes(p.comp);
+      const portrait = props.format === '9:16' || ['Testimonial', 'AlumniStory'].includes(p.comp); // the other layouts (Edit, Promo, Story, Guide, paper stories) are 16:9 unless format says 9:16
       // Remotion needs whole pixels, so it renders at 2x, 1x or 0.5x (short side 2160, 1080 or 540) and
       // ffmpeg resizes to the exact size asked for (1440p, 720p, 480p). Frames and GIFs keep the render size.
       const target = { '2160': 2160, '1440': 1440, '1080': 1080, '720': 720, '480': 480 }[opts.res] || null;
@@ -1112,6 +1119,12 @@ function timelineAdd(id, { path: rel, track, at, magnetic = true }, file) {
   if (track === 'V1') {
     if (kind !== 'video') throw httpError(400, 'Only videos go on V1 (footage). Drop images on V2 and audio on A1.');
     p.segments = Array.isArray(p.segments) ? p.segments : [];
+    // The first footage on an empty timeline sets the edit's shape: a vertical phone clip makes a
+    // 9:16 edit (and export), as Remove pauses does. Without this it stayed 16:9 and got cropped.
+    if (!file && !p.segments.length) {
+      const { w, h } = videoSize(full);
+      if (w && h) p.format = h > w ? '9:16' : '16:9';
+    }
     // Cut points: the start of each footage cut, and the end of the last one.
     let pos = p.introPreroll || 0;
     const bounds = [pos];
@@ -2215,7 +2228,8 @@ function timelineSet(id, { key, index, sets }, file) {
       }
       throw httpError(400, 'Bad change.');
     }
-    if (all) throw httpError(400, 'Only the colour grade can be changed on all clips at once.');
+    // All clips at once: the colour grade (above), or position and size (the Edit tab's "Apply to all clips").
+    if (all && !(at.length === 2 && at[0] === 'fx' && ['x', 'y', 'scale', 'opacity'].includes(at[1]))) throw httpError(400, 'Only the colour grade, position and size can be changed on all clips at once.');
     // A one-source layout's shot: only its look (fx); its timing is the AI editor's.
     if (key === 'shots' && at.length === 1 && at[0] === 'kind') {
       if (!p.framings || typeof p.framings !== 'object' || !Object.prototype.hasOwnProperty.call(p.framings, value)) throw httpError(400, 'Unknown framing.');
@@ -2512,7 +2526,92 @@ const gpuWhisperReady = () => fs.existsSync(GPU_WHISPER) && fs.existsSync(ASR_MO
 const asrJobs = new Map(); // key -> { state: 'running'|'done'|'failed', stage, pct, words, error }
 let asrBusy = null; // one at a time: they share the graphics card
 
+// Online first: ElevenLabs Scribe, when ELEVENLABS_API_KEY is in .env / .env.local. Only a small
+// mp3 of the sound is uploaded, so this PC's graphics card and processor stay free. If Scribe fails
+// (no internet, no credits) the graphics card runs as before.
+function elevenKey() {
+  if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY.trim();
+  for (const name of ['.env.local', '.env']) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(ROOT, name), 'utf8'); } catch { continue; }
+    const m = text.match(/^\s*ELEVENLABS_API_KEY\s*=\s*(.*?)\s*$/m);
+    const v = m && m[1].replace(/^(['"])(.*)\1$/, '$2');
+    if (v) return v;
+  }
+  return null;
+}
+
+async function scribeWords(file, key) {
+  const form = new FormData();
+  form.append('model_id', process.env.ELEVENLABS_STT_MODEL || 'scribe_v1');
+  form.append('timestamps_granularity', 'word');
+  form.append('tag_audio_events', 'false');
+  form.append('language_code', 'eng');
+  form.append('file', new Blob([fs.readFileSync(file)], { type: 'audio/mpeg' }), 'audio.mp3');
+  const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': key }, body: form, signal: AbortSignal.timeout(10 * 60 * 1000) });
+  if (!r.ok) throw new Error(`ElevenLabs Scribe ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  const words = [];
+  for (const x of j.words || []) {
+    if ((x.type || 'word') !== 'word') continue;
+    const txt = String(x.text || '').trim();
+    if (!txt) continue;
+    if (words.length && /^[.,!?;:]/.test(txt)) { words.at(-1).w += txt; continue; }
+    words.push({ w: ' ' + txt, s: Number(x.start), e: Number(x.end) });
+  }
+  return words;
+}
+
 function startTranscribe(id, { path: rel, start, end }) {
+  const key11 = elevenKey();
+  if (key11) {
+    const dir = projectPath(id);
+    const full = resolveMedia(dir, String(rel || ''));
+    const a = Math.max(0, Number(start) || 0), b = Number(end) || 0;
+    const key = `${id}|${rel}|${a}|${b}|${fs.statSync(full).mtimeMs}|online`;
+    const cur = asrJobs.get(key);
+    if (cur && cur.state !== 'failed') return { key, ...cur };
+    const st = { state: 'running', stage: 'Reading the sound', pct: 0, words: null, error: null };
+    asrJobs.set(key, st);
+    const mp3 = path.join(os.tmpdir(), `studio-asr-${crypto.randomBytes(6).toString('hex')}.mp3`);
+    const ff = spawn(which('ffmpeg') || 'ffmpeg', ['-v', 'error', '-y', ...(a ? ['-ss', String(a)] : []), ...(b > a ? ['-t', String(b - a)] : []), '-i', full, '-vn', '-ac', '1', '-ar', '22050', '-b:a', '64k', mp3], { windowsHide: true });
+    const fail = (err) => { fs.rmSync(mp3, { force: true }); st.state = 'failed'; st.error = String(err).slice(0, 400); };
+    ff.on('error', (e) => fail(e.message));
+    ff.on('close', async (code) => {
+      if (code !== 0) return fail(`Could not read the sound (ffmpeg ${code}).`);
+      st.stage = 'Listening to the words (online)';
+      st.pct = 10;
+      // No progress from Scribe: creep the bar towards 90% (about 1 s of work per 10 s of sound).
+      const secs = Math.max(5, (b > a ? b - a : 60) / 10);
+      const t0 = Date.now();
+      const tick = setInterval(() => { st.pct = Math.min(90, 10 + Math.round(80 * (1 - Math.exp(-(Date.now() - t0) / 1000 / secs)))); }, 500);
+      try {
+        st.words = await scribeWords(mp3, key11);
+        st.state = 'done';
+        st.pct = 100;
+        fs.rmSync(mp3, { force: true });
+      } catch (e) {
+        console.error('Scribe failed, using the graphics card:', e?.message || e);
+        fs.rmSync(mp3, { force: true });
+        asrJobs.delete(key);
+        // Hand the job to the graphics card: the page polls by key, so copy its state across as it runs.
+        try {
+          const g = startTranscribe_gpu(id, { path: rel, start, end });
+          const sync = setInterval(() => {
+            const gs = asrJobs.get(g.key) || g;
+            Object.assign(st, { state: gs.state, stage: gs.stage, pct: gs.pct, words: gs.words, error: gs.error });
+            if (gs.state !== 'running') clearInterval(sync);
+          }, 500);
+          asrJobs.set(key, st);
+        } catch (e2) { fail(`Online speech-to-text failed (${e?.message || e}) and the graphics card is not available: ${e2?.message || e2}`); asrJobs.set(key, st); }
+      } finally { clearInterval(tick); }
+    });
+    return { key, ...st };
+  }
+  return startTranscribe_gpu(id, { path: rel, start, end });
+}
+
+function startTranscribe_gpu(id, { path: rel, start, end }) {
   if (!gpuWhisperReady()) throw httpError(404, 'The graphics-card speech engine is not installed.');
   const dir = projectPath(id);
   const full = resolveMedia(dir, String(rel || ''));
@@ -2630,9 +2729,22 @@ function stopJob(id) {
 // ---------- http ----------
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 
-// The skills in ~/.claude/skills: name and description from each SKILL.md's frontmatter.
+// The skills in the editing folder's skills/ (where every edit skill lives), plus any extra ones only in
+// ~/.claude/skills: name and description from each SKILL.md's frontmatter. The editing folder wins a clash.
 async function listSkills() {
-  const dir = path.join(os.homedir(), '.claude', 'skills');
+  const out = [];
+  const seen = new Set();
+  for (const dir of [path.join(ROOT, 'skills'), path.join(os.homedir(), '.claude', 'skills')]) {
+    for (const s of await readSkillDir(dir)) {
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+      out.push(s);
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function readSkillDir(dir) {
   let names = [];
   try { names = await fsp.readdir(dir); } catch { return []; }
   const out = [];
@@ -2649,7 +2761,7 @@ async function listSkills() {
     }
     out.push({ name: fm.name || n, description: (fm.description || '').slice(0, 400) });
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
 }
 
 function send(res, status, body) {
@@ -2756,15 +2868,26 @@ const server = http.createServer(async (req, res) => {
     }
     if (!tokenOk(req.headers['x-editor-token'] || url.searchParams.get('t'))) throw httpError(401, 'Wrong or missing editor token.');
 
-    // GET /api/skills -> [{name, description}] from ~/.claude/skills/<name>/SKILL.md, read fresh each
+    // GET /api/skills -> [{name, description}] from skills/<name>/SKILL.md (+ ~/.claude/skills), read fresh each
     // time, so a skill made in the AI editor chat shows up in the 1st draft choices straight away.
+    // GET /api/compute -> {mode: 'lambda' | 'local', lambdaReady}; POST /api/compute {mode}
+    // The Lambda / Local switch in the AI editor panel. Lambda is the default (no .compute-local file).
+    if (parts[1] === 'compute') {
+      if (req.method === 'POST') {
+        const { mode } = await readJson(req);
+        if (mode !== 'lambda' && mode !== 'local') throw httpError(400, 'mode must be lambda or local.');
+        setComputeLocal(mode === 'local');
+      }
+      return send(res, 200, { mode: computeLocal() ? 'local' : 'lambda', lambdaReady: !!lambdaConfig() || computeLocal() });
+    }
+
     if (parts[1] === 'skills') return send(res, 200, { skills: await listSkills() });
 
     // Daily moral stories (stories.mjs): GET /api/stories, POST /api/stories/<action> {day, …}
     if (parts[1] === 'stories') return send(res, 200, await stories.route(req, parts, () => readJson(req)));
 
     // GET /api/health
-    if (parts[1] === 'health') return send(res, 200, { ok: true, root: ROOT, claude: findClaude(), busy: [...jobs.keys()], gpuWhisper: gpuWhisperReady() });
+    if (parts[1] === 'health') return send(res, 200, { ok: true, root: ROOT, claude: findClaude(), busy: [...jobs.keys()], gpuWhisper: gpuWhisperReady() || !!elevenKey(), onlineSpeech: !!elevenKey() });
 
     // Sign-in: GET /api/auth/status, POST /api/auth/login {kind?}, GET /api/auth/login,
     // POST /api/auth/code {code}, POST /api/auth/cancel, POST /api/auth/logout
@@ -2821,6 +2944,14 @@ const server = http.createServer(async (req, res) => {
       if (jobs.has(id)) throw httpError(409, 'Stop the editor or the export on this project first.');
       fs.unlinkSync(link); // removes the junction only
       return send(res, 200, { ok: true });
+    }
+
+    // POST /api/pick-folder {title} -> shows the Windows "Select folder" window and answers the chosen
+    // path ({ path }) or { cancelled: true }. Opens nothing: the 1st draft's B-roll box uses it.
+    if (parts[1] === 'pick-folder' && req.method === 'POST') {
+      const body = await readJson(req);
+      const picked = await pickFolder(body.title || 'Choose the B-roll folder');
+      return send(res, 200, picked ? { path: picked } : { cancelled: true });
     }
 
     // POST /api/open-folder -> shows the Windows "Select folder" window on this PC and opens
@@ -3100,7 +3231,7 @@ if (CLOUD && (!PUBLIC_HOST || SHARED_SECRET.length < 32)) {
   process.exit(1);
 }
 // The daily story clock: a new script every morning, the video once every voice is set.
-const stories = createStories({ renderGuard: RENDER_GUARD, root: ROOT, projects: PROJECTS, findClaude, cleanEnv, tools: ALLOWED_TOOLS, jobs, readRenderProgress, httpError });
+const stories = createStories({ renderGuard: RENDER_GUARD, root: ROOT, projects: PROJECTS, findClaude, cleanEnv, tools: ALLOWED_TOOLS, jobs, readRenderProgress, httpError, elevenKey, authStatus });
 if (!CLOUD) stories.start();
 
 server.listen(PORT, LISTEN, () => {
